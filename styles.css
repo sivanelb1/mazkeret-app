@@ -44,3 +44,4 @@ dialog{border:1px solid #e8e1d8;border-radius:20px;padding:24px;width:min(420px,
 #viewer .place-results{display:grid;gap:2px;max-height:230px;overflow:auto;margin-top:5px;color:#ddd;font-size:13px}#viewer .place-results:empty{display:none}#viewer .place-results button{width:100%;text-align:start;padding:12px;background:#303030;border-radius:8px;font-size:14px;white-space:normal}#viewer .place-results button:hover{background:#49403c}
 
 #viewer #place-results:not(:empty){display:grid;min-height:38px;padding:8px;background:#303030;border:1px solid #555;border-radius:10px;position:relative;z-index:2}
+#profile-form .profile-avatar-circle{cursor:pointer;margin:0;flex:none}#profile-form .profile-avatar-circle:hover{outline-color:#df8062}#profile-form .profile-avatar-area:focus-within .profile-avatar-circle{outline:3px solid #df8062}
