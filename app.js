@@ -173,7 +173,7 @@ async function session(loginLanguage=null) {
   const pref=await client.from('mazkeret_preferences').select('*').eq('user_id',user.id).maybeSingle();
   avatarData=pref.data?.avatar_data||null;renderAvatar();if(pref.data){defaultMode=pref.data.view_mode||'all';mode=defaultMode; $('view-mode').value=mode; language=loginLanguage|| (locales[pref.data.language]?pref.data.language:language); $('display-name').value=pref.data.display_name||'';}
   if(loginLanguage){language=loginLanguage;await savePreference();}try{localStorage.setItem('mazkeret-language',language)}catch{}applyLanguage();
-  await refresh();
+  await refresh();loadNotifications().catch(console.debug);
 }
 async function addAlbum() {
   const n=prompt(t("איך קוראים לטיול שלכם?"));if(!n?.trim())return;
@@ -464,8 +464,32 @@ $('edit-place').oninput=()=>{
 };
 
 
+
+let notificationItems=[],notificationBusy=false;
+const notificationKey=()=> 'mazkeret-notifications-read:'+user.id;
+function notificationSeen(){try{return new Set(JSON.parse(localStorage.getItem(notificationKey())||'[]'));}catch{return new Set();}}
+async function loadNotifications(){
+ if(!user||notificationBusy)return;notificationBusy=true;const uid=user.id;
+ try{
+ const owned=albums.filter(x=>x.owner_id===uid).map(x=>x.id),ids=albums.map(x=>x.id),names=new Map(albums.map(x=>[x.id,x.name]));
+ const since=new Date(Date.now()-30*86400000).toISOString();
+ const [requests,newPhotos,myPhotos,memberships]=await Promise.all([
+ owned.length?client.from('album_join_requests').select('album_id,user_id,display_name,created_at').in('album_id',owned).limit(100):{data:[]},
+ ids.length?client.from('photos').select('id,album_id,file_name,created_at').in('album_id',ids).neq('uploader_id',uid).gte('created_at',since).order('created_at',{ascending:false}).limit(100):{data:[]},
+ ids.length?client.from('photos').select('id,album_id,file_name').in('album_id',ids).eq('uploader_id',uid).limit(500):{data:[]},
+ client.from('album_members').select('album_id,joined_at').eq('user_id',uid).gte('joined_at',since).limit(100)]);
+ const mine=new Map(ok(myPhotos).map(p=>[p.id,p]));const comments=mine.size?ok(await client.from('photo_comments').select('id,photo_id,created_at').in('photo_id',[...mine.keys()]).neq('user_id',uid).gte('created_at',since).order('created_at',{ascending:false}).limit(100)):[];
+ if(user?.id!==uid)return;
+ notificationItems=[...ok(requests).map(x=>({id:'r:'+x.album_id+':'+x.user_id+':'+x.created_at,album:x.album_id,date:x.created_at,label:t('בקשות הצטרפות')+' · '+x.display_name,request:true})),...ok(newPhotos).map(x=>({id:'p:'+x.id,album:x.album_id,photo:x.id,date:x.created_at,label:t('תמונה חדשה')+' · '+x.file_name})),...comments.map(x=>({id:'c:'+x.id,album:mine.get(x.photo_id).album_id,photo:x.photo_id,date:x.created_at,label:t('תגובה חדשה')+' · '+mine.get(x.photo_id).file_name})),...(memberships.data||[]).filter(x=>names.has(x.album_id)&&!owned.includes(x.album_id)).map(x=>({id:'m:'+x.album_id+':'+x.joined_at,album:x.album_id,date:x.joined_at,label:t('הצטרפת לאלבום המשותף!')}))].sort((x,y)=>String(y.date).localeCompare(String(x.date)));
+ const seen=notificationSeen(),count=notificationItems.filter(x=>!seen.has(x.id)).length;$('notification-count').hidden=!count;$('notification-count').textContent=count>99?'99+':String(count);
+ }finally{notificationBusy=false;}
+}
+$('app-notifications').onclick=action(async()=>{const list=$('notifications-list');list.textContent=t('טוען…');$('notifications-dialog').showModal();await loadNotifications();list.replaceChildren();const seen=notificationSeen();for(const x of notificationItems){const b=node('button',undefined,'notification-item');b.type='button';b.append(node('strong',x.label),node('small',(albums.find(a=>a.id===x.album)?.name||'')+' · '+new Date(x.date).toLocaleString(locale())));if(!seen.has(x.id))b.classList.add('unread');b.onclick=action(async()=>{seen.add(x.id);localStorage.setItem(notificationKey(),JSON.stringify([...seen].slice(-1000)));$('notifications-dialog').close();const album=albums.find(a=>a.id===x.album);if(!album)return;currentAlbum=album;globalFavorites=false;mode='all';$('view-mode').value=mode;selectedDay=null;query='';$('photo-search').value='';await refresh();if(x.request)$('members-open').click();else if(x.photo){const p=photos.find(p=>p.id===x.photo);if(p)openViewer(p);}await loadNotifications();});list.append(b);}if(!notificationItems.length)list.textContent=t('אין התראות');});
+$('notifications-close').onclick=()=>$('notifications-dialog').close();
+setInterval(()=>{if(user&&document.visibilityState==='visible')loadNotifications().catch(console.debug);},60000);
+
 let avatarData=null;
-function renderAvatar(){const head=$('app-profile');head.style.backgroundImage=avatarData?`url(${JSON.stringify(avatarData)})`:'';head.classList.toggle('has-avatar',!!avatarData);const img=$('avatar-preview');img.hidden=!avatarData;if(avatarData)img.src=avatarData;else img.removeAttribute('src');}
+function renderAvatar(){const head=$('nav-profile');head.style.backgroundImage=avatarData?`url(${JSON.stringify(avatarData)})`:'';head.classList.toggle('has-avatar',!!avatarData);const img=$('avatar-preview');img.hidden=!avatarData;if(avatarData)img.src=avatarData;else img.removeAttribute('src');}
 $('avatar-file').onchange=action(async()=>{const f=$('avatar-file').files[0];if(!f)return;if(f.size>20000000)throw Error(t('פעולה נכשלה'));const bitmap=await createImageBitmap(f);try{const canvas=document.createElement('canvas');canvas.width=canvas.height=160;const side=Math.min(bitmap.width,bitmap.height);canvas.getContext('2d').drawImage(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,0,0,160,160);avatarData=canvas.toDataURL('image/jpeg',0.7);renderAvatar();}finally{bitmap.close();}});
 $('avatar-remove').onclick=()=>{avatarData=null;$('avatar-file').value='';renderAvatar();};
 $('request-share').onclick=action(async()=>{if(!currentAlbum?.request_token)return;const url=new URL('./',location.href);url.searchParams.set('request',currentAlbum.request_token);if(navigator.share){try{await navigator.share({title:currentAlbum.name,url:url.toString()});return;}catch(e){if(e.name==='AbortError')return;}}await navigator.clipboard.writeText(url.toString());status(t('קישור ההזמנה הועתק!'));});
@@ -485,5 +509,5 @@ $('viewer-content').addEventListener('touchend',()=>{pinch=null;},{passive:true}
 
 function switchAppView(m){globalFavorites=false;mode=m;$('view-mode').value=m;selectedDay=null;selectedPhotos.clear();selecting=false;renderGallery();document.querySelector('.app-scroll').scrollTop=0;}
 for(const [id,m] of [['tab-feed','all'],['tab-map','map'],['tab-calendar','dates'],['nav-home','all']])$(id).onclick=()=>switchAppView(m);
-$('nav-add').onclick=()=>currentAlbum?$('upload').click():$('new-album').click();$('app-new').onclick=()=>$('new-album').click();$('nav-profile').onclick=$('app-profile').onclick=()=> $('profile-open').click();$('nav-favorites').onclick=()=>$('global-favorites').click();$('nav-albums').onclick=()=>{switchAppView('all');document.querySelector('.app-scroll').scrollTop=0;$('album-tiles').scrollIntoView({block:'nearest'});};
+$('nav-add').onclick=()=>currentAlbum?$('upload').click():$('new-album').click();$('app-new').onclick=()=>$('new-album').click();$('nav-profile').onclick=()=> $('profile-open').click();$('nav-favorites').onclick=()=>$('global-favorites').click();$('nav-albums').onclick=()=>{switchAppView('all');document.querySelector('.app-scroll').scrollTop=0;$('album-tiles').scrollIntoView({block:'nearest'});};
 })();
