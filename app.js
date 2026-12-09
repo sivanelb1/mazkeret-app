@@ -380,14 +380,25 @@ $('members-close').onclick=()=>$('members-dialog').close();
 $('members-open').onclick=action(async()=>{const a=currentAlbum;const rows=ok(await client.rpc('mazkeret_members',{a:a.id}));const list=$('members-list');list.replaceChildren();for(const m of rows){const line=node('p',m.display_name||m.user_id.slice(0,8));if(a.owner_id===user.id&&m.user_id!==user.id){const b=node('button',t('הסרה'));b.onclick=action(async()=>{if(!confirm(t('למחוק לצמיתות?')))return;ok(await client.rpc('mazkeret_remove_member',{a:a.id,u:m.user_id}));$('members-dialog').close();await refresh();});line.append(b);}list.append(line);}if(a.owner_id===user.id){const requests=ok(await client.from('album_join_requests').select('user_id,display_name').eq('album_id',a.id));if(requests.length)list.append(node('h3',t('בקשות הצטרפות')));for(const r of requests){const line=node('p',r.display_name);for(const approve of [true,false]){const b=node('button',t(approve?'אישור':'דחייה'));b.onclick=action(async()=>{ok(await client.rpc('mazkeret_decide_join',{a:a.id,u:r.user_id,approve}));$('members-dialog').close();await refresh();});line.append(b);}list.append(line);}}$('members-dialog').showModal();});
 
 let map=null,markers=null;
+let mapBoundsKey='';
 function renderMap(items){
- const panel=$('map-panel');panel.hidden=mode!=='map';if(panel.hidden)return;
+ const panel=$('map-panel');panel.hidden=mode!=='map';if(panel.hidden){mapBoundsKey='';return;}
  const located=items.filter(p=>p.latitude!=null&&p.longitude!=null&&Number.isFinite(Number(p.latitude))&&Number.isFinite(Number(p.longitude)));
  $('map-note').textContent=t('תמונות עם מיקום: {0}',located.length);
  if(!window.L){$('map-note').textContent=t('המפה לא נטענה');return;}
  if(!map){map=L.map('photo-map').setView([20,0],2);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);markers=L.layerGroup().addTo(map);}
- markers.clearLayers();const points=[];const grouped=new Map();for(const p of located){const key=p.latitude+','+p.longitude;if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(p);}for(const group of grouped.values()){const p=group[0],point=[Number(p.latitude),Number(p.longitude)];points.push(point);const content=node('div');content.append(node('strong',p.place||point.join(', ')));for(const item of group){const b=node('button',item.file_name);b.type='button';b.onclick=()=>openViewer(item);content.append(b);}const thumb=node('div',undefined,'map-thumb');if(isPhoto(p)&&(p.thumbUrl||p.url)){const img=node('img');img.src=p.thumbUrl||p.url;img.alt='';thumb.append(img);}else thumb.textContent='▶';if(group.length>1)thumb.append(node('span',String(group.length)));L.marker(point,{icon:L.divIcon({className:'photo-pin',html:thumb,iconSize:[64,72],iconAnchor:[32,72]})}).addTo(markers).bindPopup(content);}
- requestAnimationFrame(()=>{if(panel.hidden)return;map.invalidateSize();if(points.length)map.fitBounds(points,{maxZoom:13,padding:[24,24]});else map.setView([20,0],2);});
+ markers.clearLayers();const points=[],grouped=new Map();
+ for(const p of located){const key=Number(p.latitude).toFixed(5)+','+Number(p.longitude).toFixed(5);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(p);}
+ for(const group of grouped.values()){
+ const p=group[0],point=[Number(p.latitude),Number(p.longitude)];points.push(point);
+ const pin=node('div',undefined,'visit-pin');pin.innerHTML='<svg viewBox="0 0 32 42" aria-hidden="true"><path d="M16 40C12 34 2 23 2 16a14 14 0 1 1 28 0c0 7-10 18-14 24Z" fill="#e88163" stroke="white" stroke-width="2"/><circle cx="16" cy="16" r="5" fill="white"/></svg>';if(group.length>1)pin.append(node('span',String(group.length),'pin-count'));
+ const marker=L.marker(point,{title:p.place||point.join(', '),icon:L.divIcon({className:'visit-marker',html:pin,iconSize:[32,42],iconAnchor:[16,42],popupAnchor:[0,-40]})}).addTo(markers);
+ if(group.length===1){marker.on('click',()=>openViewer(p));continue;}
+ const content=node('div',undefined,'visit-popup');content.append(node('strong',p.place||point.join(', ')));const gallery=node('div',undefined,'visit-popup-grid');
+ for(const item of group){const b=node('button',undefined,'visit-popup-photo');b.type='button';b.setAttribute('aria-label',item.file_name);const url=item.thumbUrl||item.url;if(isPhoto(item)&&url){const img=node('img');img.src=url;img.alt=item.file_name;b.append(img);}else b.textContent=isPhoto(item)?'▧':'▶';b.onclick=()=>{map.closePopup();openViewer(item);};gallery.append(b);}content.append(gallery);marker.bindPopup(content,{maxWidth:270});
+ }
+ const key=JSON.stringify(points);const fit=key!==mapBoundsKey;mapBoundsKey=key;
+ requestAnimationFrame(()=>{if(panel.hidden)return;map.invalidateSize();if(fit){if(points.length)map.fitBounds(points,{maxZoom:13,padding:[30,30]});else map.setView([20,0],2);}});
 }
 let installPrompt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;});
 $('install-app').onclick=async()=>{if(installPrompt){await installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;}else alert(t('פתחו את תפריט הדפדפן ובחרו הוספה למסך הבית. באייפון: Safari, שיתוף, הוספה למסך הבית.'));};
