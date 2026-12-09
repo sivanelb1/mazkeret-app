@@ -96,7 +96,7 @@ function renderGallery() {
     const group=groupKey(p)||t('ללא סיווג'); if(['people','places','events','dates'].includes(mode)&&group!==previous){grid.append(node('h3',group,'group-heading'));previous=group;}
     const tile=node('div',undefined,'photo');tile.dataset.photoId=p.id;
     const view=node(p.mime_type.startsWith('video/')?'video':'img');
-    const preview=isPhoto(p)?p.thumbUrl||p.url:p.url;if(preview)view.src=preview;else tile.classList.add('photo-pending');view.loading=grid.querySelectorAll('.photo').length<12?'eager':'lazy';view.decoding='async';view.setAttribute('aria-label',p.file_name);
+    const preview=isPhoto(p)?p.thumbUrl||p.url:p.url;if(preview)view.src=preview;else tile.classList.add('photo-pending');view.loading=grid.querySelectorAll('.photo').length<12?'eager':'lazy';view.decoding='async';view.addEventListener('error',async()=>{if(view.dataset.retried||!user||!view.isConnected)return;view.dataset.retried='1';try{const kind=isPhoto(p)&&p.thumbnail_path?'thumbnail':'original';const path=kind==='thumbnail'?p.thumbnail_path:p.storage_path;const url=isR2(p)?await r2Url(p,kind):ok(await client.storage.from(BUCKET).createSignedUrl(path,3600)).signedUrl;if(!view.isConnected)return;if(kind==='thumbnail')p.thumbUrl=url;else p.url=url;view.src=url;tile.classList.remove('photo-pending');}catch(e){console.debug(e);}});view.setAttribute('aria-label',p.file_name);
     if(view.tagName==='VIDEO'){view.muted=true;view.playsInline=true;view.preload='metadata';tile.append(node('span','▶','video-marker'));}
     view.addEventListener('click',()=>{if(!selecting)return openViewer(p);if(selectedPhotos.has(p.id))selectedPhotos.delete(p.id);else selectedPhotos.add(p.id);renderGallery();}); if(selecting){tile.classList.toggle('selected-photo',selectedPhotos.has(p.id));const check=node('span',selectedPhotos.has(p.id)?'✓':'○','selection-mark');tile.append(check);}
     const button=node('button','↓','download-btn'); button.type='button'; button.setAttribute('aria-label',t("הורדת ")+p.file_name);
@@ -113,16 +113,30 @@ function render() {
   $('regenerate').hidden = user?.id !== currentAlbum.owner_id; $('members-open').hidden=false;
   makeCover(currentAlbum); renderCalendar(); renderGallery();
 }
+let checkingAlbum=false;
+const metadataKey=rows=>JSON.stringify(rows.map(({url,thumbUrl,...p})=>p));
+async function checkAlbumChanges(){
+ if(checkingAlbum||loading||!user)return;checkingAlbum=true;
+ const uid=user.id,aid=currentAlbum?.id;
+ try{
+ const nextAlbums=ok(await client.from('albums').select('*').order('created_at',{ascending:false}));
+ const nextPhotos=aid?ok(await client.from('photos').select('*').eq('album_id',aid).order('taken_on',{ascending:false}).order('created_at',{ascending:false})):[];
+ const f=ok(await client.from('photo_favorites').select('photo_id').eq('user_id',uid));
+ if(user?.id!==uid||currentAlbum?.id!==aid||loading||transfer||!$('viewer').hidden)return;
+ if(metadataKey(nextAlbums)!==metadataKey(albums)||metadataKey(nextPhotos)!==metadataKey(photos)||f.length!==favorites.size||f.some(x=>!favorites.has(x.photo_id)))await refresh();
+ }finally{checkingAlbum=false;}
+}
 async function refresh() {
   if (!client || !user || loading) return;
   loading = true;
   try {
-    const priorId = currentAlbum?.id;
+    const priorId = currentAlbum?.id; const priorPhotos=new Map(photos.map(p=>[p.id,p]));
     albums = ok(await client.from('albums').select('*').order('created_at',{ascending:false}));
     const requested = sessionStorage.getItem('mazkeret-open-album');
     currentAlbum = albums.find(a=>a.id===priorId) || albums.find(a=>a.id===requested) || albums[0] || null;
     if (currentAlbum) sessionStorage.setItem('mazkeret-open-album',currentAlbum.id);
     photos = currentAlbum ? ok(await client.from('photos').select('*').eq('album_id',currentAlbum.id).order('taken_on',{ascending:false}).order('created_at',{ascending:false})) : [];
+    for(const p of photos){const old=priorPhotos.get(p.id);if(old&&old.storage_path===p.storage_path&&old.thumbnail_path===p.thumbnail_path){p.url=old.url;p.thumbUrl=old.thumbUrl;}}
     render();
     const updatePreviews=()=>{for(const tile of $('gallery').querySelectorAll('[data-photo-id]')){const p=photos.find(x=>x.id===tile.dataset.photoId);if(!p)continue;const media=tile.querySelector('img,video'),url=p.thumbUrl||p.url;if(url&&media&&media.getAttribute('src')!==url){media.src=url;tile.classList.remove('photo-pending');}}};
     for(let i=0;i<photos.length;i+=100){
@@ -390,7 +404,7 @@ if(!config.url?.startsWith('https://') || !config.key || config.key.startsWith('
   client = supabase.createClient(config.url,config.key,{auth:{storageKey:'mazkeret-app-auth-v1'}});
 
   action(session)();
-  setInterval(()=>{if(user && !transfer && document.visibilityState==='visible' && $('viewer').hidden)action(refresh)();},60000);
+  setInterval(()=>{if(user && !transfer && !loading && document.visibilityState==='visible' && $('viewer').hidden)checkAlbumChanges().catch(console.debug);},60000);
 }
 
 let transfer=null;
