@@ -1,6 +1,7 @@
 (() => {
 'use strict';
 const $ = (id) => document.getElementById(id);
+const albumMenu=document.querySelector('.album-menu');const closeAlbumMenu=()=>{albumMenu.open=false;};document.addEventListener('click',e=>{if(albumMenu.open&&!albumMenu.contains(e.target))closeAlbumMenu();});albumMenu.addEventListener('click',e=>{if(e.target.closest('.actions button'))closeAlbumMenu();});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&albumMenu.open){closeAlbumMenu();albumMenu.querySelector('summary').focus();}});
 const node = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 
 const dictionaries=window.MAZKERET_TRANSLATIONS;
