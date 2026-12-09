@@ -419,6 +419,8 @@ function uploadRequest(url,headers,body,size,kind){return new Promise((resolve,r
 let picker=null,pickerMarker=null;
 let placeSearchVersion=0,placeTimer,placeAbort;
 const placeCache=new Map();
+const quickPlaces=[["בנגקוק","Bangkok",13.7563,100.5018],["פטאיה","Pattaya",12.9236,100.8825],["ראיונג","Rayong",12.6814,101.2816],["פוקט","Phuket",7.8804,98.3923],["קוסמוי","Ko Samui",9.512,100.0136],["צ׳יאנג מאי","Chiang Mai",18.7883,98.9853],["קראבי","Krabi",8.0863,98.9063],["תל אביב","Tel Aviv",32.0853,34.7818],["ירושלים","Jerusalem",31.7683,35.2137],["חיפה","Haifa",32.794,34.9896],["אילת","Eilat",29.5577,34.9519],["פריז","Paris",48.8566,2.3522],["לונדון","London",51.5074,-0.1278],["רומא","Rome",41.9028,12.4964],["ברצלונה","Barcelona",41.3874,2.1686],["ניו יורק","New York",40.7128,-74.006],["טוקיו","Tokyo",35.6762,139.6503],["סינגפור","Singapore",1.3521,103.8198],["דובאי","Dubai",25.2048,55.2708],["אתונה","Athens",37.9838,23.7275],["אמסטרדם","Amsterdam",52.3676,4.9041],["ברלין","Berlin",52.52,13.405],["מדריד","Madrid",40.4168,-3.7038],["פראג","Prague",50.0755,14.4378],["וינה","Vienna",48.2082,16.3738],["בודפשט","Budapest",47.4979,19.0402],["הונג קונג","Hong Kong",22.3193,114.1694],["האנוי","Hanoi",21.0278,105.8342],["סיאול","Seoul",37.5665,126.978],["איסטנבול","Istanbul",41.0082,28.9784]];
+const normalizePlace=s=>s.toLowerCase().replace(/[\s׳'’״"-]/g,'');
 function placeOptions(items,version){if(version!==placeSearchVersion||$('edit-dialog').hidden)return;const list=$('place-results');list.replaceChildren();for(const item of items){const b=node('button',item.label);b.type='button';b.onclick=()=>{placeSearchVersion++;placeAbort?.abort();$('edit-place').value=item.label;$('edit-lat').value=item.lat;$('edit-lng').value=item.lng;list.replaceChildren();};list.append(b);}}
 
 $('edit-place').oninput=()=>{
@@ -426,7 +428,8 @@ $('edit-place').oninput=()=>{
  clearTimeout(placeTimer);placeAbort?.abort();$('edit-lat').value='';$('edit-lng').value='';
  const local=photos.filter(p=>p.place&&p.latitude!=null&&p.longitude!=null&&p.place.toLowerCase().includes(key)).map(p=>({label:p.place,lat:p.latitude,lng:p.longitude}));
  const merge=items=>[...new Map(items.map(x=>[x.label,x])).values()].slice(0,8);
- let results=merge([...local,...(placeCache.get(key)||[]),...[...placeCache.values()].flat().filter(x=>x.label.toLowerCase().includes(key))]);
+ const quick=key.length>=2?quickPlaces.filter(x=>x.slice(0,2).some(n=>normalizePlace(n).includes(normalizePlace(key)))).map(x=>({label:/[\u0590-\u05ff]/.test(q)?x[0]+' · '+x[1]:x[1]+' · '+x[0],lat:x[2],lng:x[3]})):[];
+ let results=merge([...local,...quick,...(placeCache.get(key)||[]),...[...placeCache.values()].flat().filter(x=>x.label.toLowerCase().includes(key))]);
  placeOptions(results,version);
  if(q.length<2){if(!results.length)$('place-results').textContent=t('הקלידו לפחות 2 אותיות');return;}
  if(placeCache.has(key))return;
@@ -437,7 +440,7 @@ $('edit-place').oninput=()=>{
  const photon=new URL('https://photon.komoot.io/api/');photon.searchParams.set('q',q);photon.searchParams.set('limit','6');if(!/[\u0590-\u05ff]/.test(q))photon.searchParams.set('lang','en');
  const meteo=new URL('https://geocoding-api.open-meteo.com/v1/search');meteo.searchParams.set('name',q);meteo.searchParams.set('count','6');meteo.searchParams.set('language',/[\u0590-\u05ff]/.test(q)?'he':'en');
  let remote=[],success=false;
- const accept=items=>{success=true;remote=merge([...remote,...items.filter(x=>x.label&&Number.isFinite(x.lat)&&Number.isFinite(x.lng))]);results=merge([...local,...remote,...results]);if(results.length)placeOptions(results,version);};
+ const accept=items=>{success=true;remote=merge([...remote,...items.filter(x=>x.label&&Number.isFinite(x.lat)&&Number.isFinite(x.lng))]);results=merge([...local,...quick,...remote,...results]);if(results.length)placeOptions(results,version);};
  await Promise.allSettled([
  fetchJson(photon).then(d=>accept((d.features||[]).map(f=>({label:[...new Set([f.properties.name,f.properties.city,f.properties.state,f.properties.country].filter(Boolean))].join(', '),lat:f.geometry.coordinates[1],lng:f.geometry.coordinates[0]})))),
  fetchJson(meteo).then(d=>accept((d.results||[]).map(x=>({label:[x.name,x.admin1,x.country].filter(Boolean).join(', '),lat:x.latitude,lng:x.longitude}))))
