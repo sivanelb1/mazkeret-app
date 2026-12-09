@@ -393,7 +393,7 @@ window.addEventListener('message',e=>{
  const panel=$('map-photos');panel.replaceChildren();const head=node('div',undefined,'map-photos-head');head.append(node('strong',group[0].place||''));const close=node('button','×');close.type='button';close.onclick=()=>panel.hidden=true;head.append(close);panel.append(head);const grid=node('div',undefined,'visit-popup-grid');for(const p of group){const b=node('button',undefined,'visit-popup-photo');b.type='button';b.setAttribute('aria-label',p.file_name);if(isPhoto(p)&&(p.thumbUrl||p.url)){const img=node('img');img.src=p.thumbUrl||p.url;img.alt=p.file_name;b.append(img);}else b.textContent=isPhoto(p)?'▧':'▶';b.onclick=()=>{panel.hidden=true;openViewer(p);};grid.append(b);}panel.append(grid);panel.hidden=false;
 });
 function renderMap(items){
- const panel=$('map-panel');panel.hidden=mode!=='map';if(panel.hidden){$('map-photos').hidden=true;return;}
+ const panel=$('map-panel');panel.hidden=mode!=='map';if(panel.hidden){$('map-photos').hidden=true;if(mapFrame){mapFrame.remove();mapFrame=null;mapReady=false;}mapGroups=[];return;}
  const located=items.filter(hasTaggedLocation);$('map-note').textContent=t('תמונות עם מיקום: {0}',located.length);
  const grouped=new Map();for(const p of located){const key=Number(p.latitude).toFixed(5)+','+Number(p.longitude).toFixed(5);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(p);}mapGroups=[...grouped.values()];
  if(!mapFrame){mapFrame=document.createElement('iframe');mapFrame.title='MAZKERET map';mapFrame.setAttribute('sandbox','allow-scripts');mapFrame.referrerPolicy='no-referrer';mapFrame.src='./map-frame.html';$('photo-map').append(mapFrame);}
