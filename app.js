@@ -159,6 +159,7 @@ async function session(loginLanguage=null) {
   user = result.data.user;
   $('login-panel').hidden = !!user; $('workspace').hidden=!user;document.body.classList.toggle('signed-in',!!user);const identity=$('identity');if(user)$('profile-settings').append(identity);else document.querySelector('.site-head').append(identity);
   $('logout').hidden=!user; $('user-email').textContent=user?.email||'';
+  document.body.classList.remove('auth-checking');
   if(!user) return;
   const u=new URL(location.href);const requestToken=u.searchParams.get('request');if(requestToken){const result=ok(await client.rpc('mazkeret_request_join',{token:requestToken}));u.searchParams.delete('request');history.replaceState(null,'',u.pathname+u.search+u.hash);status(t(result==='pending'?'בקשת הצטרפות נשלחה':'כבר חברים באלבום'));}const token=u.searchParams.get('join') || sessionStorage.getItem('mazkeret-pending-invite');
   if(token){
@@ -397,13 +398,15 @@ if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceW
 applyLanguage();
 $('language').addEventListener('change',()=>{language=$('language').value;try{localStorage.setItem('mazkeret-language',language)}catch{};applyLanguage();status('');if(pendingEmail)$('code-message').textContent=t('קוד כניסה נשלח לכתובת {0}. בדקו גם את תיקיית הספאם.',pendingEmail);if(user){render();action(savePreference)();}});
 if(!config.url?.startsWith('https://') || !config.key || config.key.startsWith('YOUR_')){
+  document.body.classList.remove('auth-checking');$('login-panel').hidden=false;
   status(t("האפליקציה מוכנה לחיבור Supabase. יש להגדיר Project URL ו־Publishable Key בקובץ config.js."));
 } else if(typeof supabase==='undefined'){
+  document.body.classList.remove('auth-checking');$('login-panel').hidden=false;
   status(t("ספריית Supabase לא נטענה. יש לבדוק את חיבור האינטרנט."));
 } else {
   client = supabase.createClient(config.url,config.key,{auth:{storageKey:'mazkeret-app-auth-v1'}});
 
-  action(session)();
+  session().catch(e=>{console.error(e);document.body.classList.remove('auth-checking');$('login-panel').hidden=!!user;status(t('שגיאה: ')+(e?.message||t('פעולה נכשלה')));});
   setInterval(()=>{if(user && !transfer && !loading && document.visibilityState==='visible' && $('viewer').hidden)checkAlbumChanges().catch(console.debug);},60000);
 }
 
