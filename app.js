@@ -252,9 +252,9 @@ async function downloadBatch(list){
   status(t("קובץ ZIP מוכן להורדה."));
 }
 function openViewer(p){
-  viewing=p; zoom=1; $('viewer-content').replaceChildren(); const sequence=current(); const idx=sequence.findIndex(x=>x.id===p.id); $('viewer-count').textContent=(idx+1)+' / '+sequence.length; $('viewer-prev').disabled=idx<=0; $('viewer-next').disabled=idx<0||idx>=sequence.length-1;
+  viewing=p; zoom=1; $('viewer').scrollTop=0; $('comment-text').value=''; $('viewer-content').replaceChildren(); const sequence=current(); const idx=sequence.findIndex(x=>x.id===p.id); $('viewer-count').textContent=(idx+1)+' / '+sequence.length; $('viewer-prev').disabled=idx<=0; $('viewer-next').disabled=idx<0||idx>=sequence.length-1;
   const media=node(p.mime_type.startsWith('video/')?'video':'img');
-  media.src=p.url||'';if(isR2(p))r2Url(p).then(url=>{if(viewing?.id===p.id)media.src=url;}).catch(()=>{});
+  if(p.url||p.thumbUrl)media.src=p.url||p.thumbUrl;if(isR2(p))r2Url(p).then(url=>{if(viewing?.id===p.id)media.src=url;}).catch(()=>{});
   if(media.tagName==='VIDEO'){media.controls=true;media.autoplay=false;media.playsInline=true;media.preload='metadata';}
   media.alt=p.file_name; $('viewer-content').append(media);
   $('viewer-name').textContent=p.file_name;$('viewer').hidden=false; $('photo-info').textContent=[p.taken_on,p.created_at?.slice(0,10),p.place,p.event_name,...(p.people||[])].filter(Boolean).join(' · '); action(loadComments)(p); setupPhoto(p);
@@ -333,6 +333,8 @@ $('select-mode').onclick=()=>{selecting=!selecting;selectedPhotos.clear();render
 $('download-selected').onclick=action(()=>downloadZip(current().filter(p=>selectedPhotos.has(p.id))));
 function stepViewer(delta){if(!viewing)return;const list=current(),i=list.findIndex(p=>p.id===viewing.id);if(i>=0&&list[i+delta])openViewer(list[i+delta]);}
 $('viewer-prev').onclick=()=>stepViewer(-1);$('viewer-next').onclick=()=>stepViewer(1);
+$('viewer-comment').onclick=()=>{$('comment-text').scrollIntoView({block:'nearest'});$('comment-text').focus();};$('viewer-favorite').onclick=action(async()=>{const p=viewing;if(!p)return;if(favorites.has(p.id)){ok(await client.from('photo_favorites').delete().eq('photo_id',p.id).eq('user_id',user.id));favorites.delete(p.id);}else{ok(await client.from('photo_favorites').insert({user_id:user.id,photo_id:p.id}));favorites.add(p.id);}if(viewing?.id===p.id){$('viewer-favorite').classList.toggle('is-favorite',favorites.has(p.id));$('viewer-favorite').setAttribute('aria-pressed',String(favorites.has(p.id)));}renderGallery();});$('viewer-share').onclick=action(async()=>{if(viewing)await downloadOne(viewing);});for(const [id,target] of [['viewer-place','edit-place'],['viewer-people','edit-people'],['viewer-event','edit-event']])$(id).onclick=()=>{if(!viewing||!canEdit(viewing))return;$('edit-photo').click();$(target).focus();};document.addEventListener('keydown',e=>{if(!viewing||document.querySelector('dialog[open]')||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();stepViewer(e.key==='ArrowLeft'?-1:1);}});
+
 let swipeStart=null;$('viewer-content').addEventListener('touchstart',e=>{swipeStart=e.touches.length===1?[e.touches[0].clientX,e.touches[0].clientY]:null;},{passive:true});$('viewer-content').addEventListener('touchmove',e=>{if(e.touches.length!==1)swipeStart=null;},{passive:true});$('viewer-content').addEventListener('touchend',e=>{if(!swipeStart||zoom>1)return;const dx=e.changedTouches[0].clientX-swipeStart[0],dy=e.changedTouches[0].clientY-swipeStart[1];swipeStart=null;if(Math.abs(dx)>65&&Math.abs(dx)>Math.abs(dy)*1.5)stepViewer(dx<0?1:-1);},{passive:true});
 $('photo-search').oninput=()=>{query=$('photo-search').value.trim().toLocaleLowerCase();renderGallery();};
 $('download-filter').onclick=action(()=>downloadZip(current()));
@@ -343,6 +345,8 @@ $('comment-form').onsubmit=action(async e=>{e.preventDefault();if(!viewing)retur
 
 function canEdit(p){return p.uploader_id===user.id||albums.find(a=>a.id===p.album_id)?.owner_id===user.id;}
 function setupPhoto(p){
+ $('viewer-favorite').classList.toggle('is-favorite',favorites.has(p.id));$('viewer-favorite').setAttribute('aria-pressed',String(favorites.has(p.id)));for(const [id,value] of [['viewer-place',p.place],['viewer-people',(p.people||[]).join(', ')],['viewer-event',p.event_name]]){const b=$(id);b.querySelector('.detail-value').textContent=value||'';b.querySelector('.detail-plus').hidden=!canEdit(p);b.disabled=!canEdit(p);}
+
  $('edit-photo').hidden=!canEdit(p);$('delete-photo').hidden=!canEdit(p);$('set-cover').hidden=albums.find(a=>a.id===p.album_id)?.owner_id!==user.id;
  $('photo-info').textContent=t('תאריך צילום')+': '+p.taken_on+' · '+t('תאריך העלאה')+': '+p.created_at?.slice(0,10)+' · '+[p.place,p.event_name].filter(Boolean).join(' · ');
  const links=$('person-links');links.replaceChildren();for(const name of p.people||[]){const b=node('button','@'+name);b.onclick=()=>{closeViewer();globalFavorites=false;mode='people';$('view-mode').value=mode;query=name.toLocaleLowerCase();$('photo-search').value=name;selectedDay=null;renderGallery();};links.append(b);}
