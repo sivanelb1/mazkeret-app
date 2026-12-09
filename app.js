@@ -415,8 +415,35 @@ $('transfer-dialog').addEventListener('cancel',e=>e.preventDefault());
 function uploadRequest(url,headers,body,size,kind){return new Promise((resolve,reject)=>{const x=new XMLHttpRequest();x.open('POST',url);for(const [k,v] of Object.entries(headers))x.setRequestHeader(k,v);x.upload.onprogress=e=>{if(kind==='original'&&e.lengthComputable)updateTransfer(size*e.loaded/e.total);};x.onload=()=>resolve({ok:x.status>=200&&x.status<300,status:x.status,json:async()=>JSON.parse(x.responseText)});x.onerror=()=>reject(Error(t('פעולה נכשלה')));x.send(body);});}
 let picker=null,pickerMarker=null;
 let placeSearchVersion=0,placeTimer,placeAbort;
+const placeCache=new Map();
 function placeOptions(items,version){if(version!==placeSearchVersion||$('edit-dialog').hidden)return;const list=$('place-results');list.replaceChildren();for(const item of items){const b=node('button',item.label);b.type='button';b.onclick=()=>{placeSearchVersion++;placeAbort?.abort();$('edit-place').value=item.label;$('edit-lat').value=item.lat;$('edit-lng').value=item.lng;list.replaceChildren();};list.append(b);}}
-$('edit-place').oninput=()=>{const q=$('edit-place').value.trim(),version=++placeSearchVersion;clearTimeout(placeTimer);placeAbort?.abort();$('edit-lat').value='';$('edit-lng').value='';const local=[...new Map(photos.filter(p=>p.place&&p.latitude!=null&&p.longitude!=null&&p.place.toLowerCase().includes(q.toLowerCase())).map(p=>[p.place,{label:p.place,lat:p.latitude,lng:p.longitude}])).values()].slice(0,6);placeOptions(local,version);if(q.length<2){if(!local.length)$('place-results').textContent=t('הקלידו לפחות 2 אותיות');return;}if(!local.length)$('place-results').textContent=t('מחפש מיקום…');placeTimer=setTimeout(async()=>{placeAbort=new AbortController();try{const url=new URL('https://photon.komoot.io/api/');url.searchParams.set('q',q);url.searchParams.set('limit','6');if(!/[\u0590-\u05ff]/.test(q))url.searchParams.set('lang','en');const res=await fetch(url,{signal:placeAbort.signal,referrerPolicy:'no-referrer'});if(!res.ok)throw Error('search');const data=await res.json();const remote=(data.features||[]).map(f=>({label:[...new Set([f.properties.name,f.properties.city,f.properties.state,f.properties.country].filter(Boolean))].join(', '),lat:f.geometry.coordinates[1],lng:f.geometry.coordinates[0]})).filter(x=>x.label&&Number.isFinite(x.lat)&&Number.isFinite(x.lng));placeOptions([...new Map([...local,...remote].map(x=>[x.label,x])).values()].slice(0,8),version);if(!local.length&&!remote.length&&version===placeSearchVersion)$('place-results').textContent=t('לא נמצאו תוצאות');}catch(e){if(e.name==='AbortError'||version!==placeSearchVersion)return;try{const url=new URL('https://geocoding-api.open-meteo.com/v1/search');url.searchParams.set('name',q);url.searchParams.set('count','6');url.searchParams.set('language',/[\u0590-\u05ff]/.test(q)?'he':'en');const res=await fetch(url,{signal:placeAbort.signal,referrerPolicy:'no-referrer'});if(!res.ok)throw Error('search');const data=await res.json();const remote=(data.results||[]).map(x=>({label:[x.name,x.admin1,x.country].filter(Boolean).join(', '),lat:x.latitude,lng:x.longitude}));placeOptions([...local,...remote],version);if(!local.length&&!remote.length&&version===placeSearchVersion)$('place-results').textContent=t('לא נמצאו תוצאות');}catch(err){if(err.name!=='AbortError'&&version===placeSearchVersion&&!local.length)$('place-results').textContent=t('חיפוש המיקום אינו זמין כרגע');}}},650);};
+
+$('edit-place').oninput=()=>{
+ const q=$('edit-place').value.trim(),key=q.toLocaleLowerCase(),version=++placeSearchVersion;
+ clearTimeout(placeTimer);placeAbort?.abort();$('edit-lat').value='';$('edit-lng').value='';
+ const local=photos.filter(p=>p.place&&p.latitude!=null&&p.longitude!=null&&p.place.toLowerCase().includes(key)).map(p=>({label:p.place,lat:p.latitude,lng:p.longitude}));
+ const merge=items=>[...new Map(items.map(x=>[x.label,x])).values()].slice(0,8);
+ let results=merge([...local,...(placeCache.get(key)||[]),...[...placeCache.values()].flat().filter(x=>x.label.toLowerCase().includes(key))]);
+ placeOptions(results,version);
+ if(q.length<2){if(!results.length)$('place-results').textContent=t('הקלידו לפחות 2 אותיות');return;}
+ if(placeCache.has(key))return;
+ if(!results.length)$('place-results').textContent=t('מחפש מיקום…');
+ placeTimer=setTimeout(async()=>{
+ const controller=new AbortController();placeAbort=controller;const timeout=setTimeout(()=>controller.abort(),7000);
+ const fetchJson=async url=>{const res=await fetch(url,{signal:controller.signal,referrerPolicy:'no-referrer'});if(!res.ok)throw Error('search');return res.json();};
+ const photon=new URL('https://photon.komoot.io/api/');photon.searchParams.set('q',q);photon.searchParams.set('limit','6');if(!/[\u0590-\u05ff]/.test(q))photon.searchParams.set('lang','en');
+ const meteo=new URL('https://geocoding-api.open-meteo.com/v1/search');meteo.searchParams.set('name',q);meteo.searchParams.set('count','6');meteo.searchParams.set('language',/[\u0590-\u05ff]/.test(q)?'he':'en');
+ let remote=[],success=false;
+ const accept=items=>{success=true;remote=merge([...remote,...items.filter(x=>x.label&&Number.isFinite(x.lat)&&Number.isFinite(x.lng))]);results=merge([...local,...remote,...results]);if(results.length)placeOptions(results,version);};
+ await Promise.allSettled([
+ fetchJson(photon).then(d=>accept((d.features||[]).map(f=>({label:[...new Set([f.properties.name,f.properties.city,f.properties.state,f.properties.country].filter(Boolean))].join(', '),lat:f.geometry.coordinates[1],lng:f.geometry.coordinates[0]})))),
+ fetchJson(meteo).then(d=>accept((d.results||[]).map(x=>({label:[x.name,x.admin1,x.country].filter(Boolean).join(', '),lat:x.latitude,lng:x.longitude}))))
+ ]);
+ clearTimeout(timeout);if(version!==placeSearchVersion)return;
+ if(remote.length){placeCache.set(key,remote);if(placeCache.size>100)placeCache.delete(placeCache.keys().next().value);}
+ if(!results.length)$('place-results').textContent=t(success?'לא נמצאו תוצאות':'חיפוש המיקום אינו זמין כרגע');
+ },220);
+};
 
 
 let avatarData=null;
