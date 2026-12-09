@@ -135,7 +135,7 @@ async function refresh() {
     render();
   } finally { loading=false; }
 }
-async function session() {
+async function session(loginLanguage=null) {
   const result = await client.auth.getUser();
   if(result.error && !/session missing/i.test(result.error.message)) throw result.error;
   user = result.data.user;
@@ -151,7 +151,8 @@ async function session() {
     status(t("הצטרפת לאלבום המשותף!"));
   }
   const pref=await client.from('mazkeret_preferences').select('*').eq('user_id',user.id).maybeSingle();
-  avatarData=pref.data?.avatar_data||null;renderAvatar();if(pref.data){defaultMode=pref.data.view_mode||'all';mode=defaultMode; $('view-mode').value=mode; language=pref.data.language; $('display-name').value=pref.data.display_name; applyLanguage();}
+  avatarData=pref.data?.avatar_data||null;renderAvatar();if(pref.data){defaultMode=pref.data.view_mode||'all';mode=defaultMode; $('view-mode').value=mode; language=loginLanguage|| (locales[pref.data.language]?pref.data.language:language); $('display-name').value=pref.data.display_name||'';}
+  if(loginLanguage){language=loginLanguage;await savePreference();}try{localStorage.setItem('mazkeret-language',language)}catch{}applyLanguage();
   await refresh();
 }
 async function addAlbum() {
@@ -305,7 +306,7 @@ authSubmit('code-form',"מאמת קוד…",async()=>{
   if(resendBusy)return;
   if(!pendingEmail)throw Error(t("שלחו קוד תחילה"));
   ok(await client.auth.verifyOtp({email:pendingEmail,token:$('otp').value.trim(),type:'email'}));
-  $('code-dialog').close();$('otp').value='';pendingEmail='';resendAt=0;updateResend();await session();status(t("התחברת בהצלחה!"));
+  $('code-dialog').close();$('otp').value='';pendingEmail='';resendAt=0;updateResend();await session(language);status(t("התחברת בהצלחה!"));
 });
 $('logout').addEventListener('click',action(async()=>{ok(await client.auth.signOut());location.reload();}));
 $('new-album').addEventListener('click',action(addAlbum));
