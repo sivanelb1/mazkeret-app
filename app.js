@@ -46,7 +46,8 @@ const status = (m) => { $('status').textContent = m || ''; };
 const action = (fn) => async (...args) => { try { await fn(...args); } catch (e) { console.error(e); status(t("שגיאה: ") + (e?.message || t("פעולה נכשלה"))); } };
 const isPhoto = (p) => p.mime_type?.startsWith('image/');
 let defaultMode='all', mode='all', query='', favorites=new Set(), selecting=false, selectedPhotos=new Set();
-const current = () => (globalFavorites?favoritePhotos:photos).filter(p => (!selectedDay || p.taken_on === selectedDay) && (mode!=='favorites'||favorites.has(p.id)) && (mode!=='memories'||(p.taken_on?.slice(5)===dateKey(new Date()).slice(5)&&p.taken_on?.slice(0,4)!==String(new Date().getFullYear()))) && (!query||[p.file_name,p.place,p.event_name,p.taken_on,...(p.people||[])].join(' ').toLocaleLowerCase().includes(query)));
+const hasTaggedLocation=p=>Boolean(p.place?.trim())&&p.latitude!=null&&p.longitude!=null&&Number.isFinite(Number(p.latitude))&&Number.isFinite(Number(p.longitude));
+const current = () => (globalFavorites?favoritePhotos:photos).filter(p => (mode!=='map'||hasTaggedLocation(p)) && (!selectedDay || p.taken_on === selectedDay) && (mode!=='favorites'||favorites.has(p.id)) && (mode!=='memories'||(p.taken_on?.slice(5)===dateKey(new Date()).slice(5)&&p.taken_on?.slice(0,4)!==String(new Date().getFullYear()))) && (!query||[p.file_name,p.place,p.event_name,p.taken_on,...(p.people||[])].join(' ').toLocaleLowerCase().includes(query)));
 
 function makeCover(album) {
   const p = photos.find(p => p.id === album?.cover_photo_id && isPhoto(p) && (p.thumbUrl||p.url)) || photos.find(p => isPhoto(p) && (p.thumbUrl||p.url));
@@ -88,7 +89,7 @@ function renderGallery() {
   $('gallery-label').textContent = selectedDay ? t("הזיכרונות של {0}",labelDay(selectedDay)) : t("כל הזיכרונות");
   $('download-day').hidden = !selectedDay || !current().length;
   const items = current(); renderMap(items); const grid=$('gallery'); grid.replaceChildren();
-  if (!items.length) { grid.append(node('p',selectedDay?t("עדיין אין תמונות ביום הזה. אפשר להוסיף תמונות."):t("עוד לא העליתם זיכרונות לאלבום הזה."),'empty-note')); return; }
+  if (!items.length) { grid.append(node('p',mode==='map'?t('תמונות עם מיקום: {0}',0):selectedDay?t("עדיין אין תמונות ביום הזה. אפשר להוסיף תמונות."):t("עוד לא העליתם זיכרונות לאלבום הזה."),'empty-note')); return; }
   const groupKey=p=>mode==='people'?(p.people||[]).join(', '):mode==='places'?p.place:mode==='events'?p.event_name:mode==='dates'?p.taken_on:'';
   const ordered=['people','places','events','dates'].includes(mode)?[...items].sort((a,b)=>(groupKey(a)||'').localeCompare(groupKey(b)||'')):items;
   let previous=null;
@@ -383,7 +384,7 @@ let map=null,markers=null;
 let mapBoundsKey='';
 function renderMap(items){
  const panel=$('map-panel');panel.hidden=mode!=='map';if(panel.hidden){mapBoundsKey='';return;}
- const located=items.filter(p=>p.latitude!=null&&p.longitude!=null&&Number.isFinite(Number(p.latitude))&&Number.isFinite(Number(p.longitude)));
+ const located=items.filter(hasTaggedLocation);
  $('map-note').textContent=t('תמונות עם מיקום: {0}',located.length);
  if(!window.L){$('map-note').textContent=t('המפה לא נטענה');return;}
  if(!map){map=L.map('photo-map').setView([20,0],2);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);markers=L.layerGroup().addTo(map);}
@@ -391,7 +392,7 @@ function renderMap(items){
  for(const p of located){const key=Number(p.latitude).toFixed(5)+','+Number(p.longitude).toFixed(5);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(p);}
  for(const group of grouped.values()){
  const p=group[0],point=[Number(p.latitude),Number(p.longitude)];points.push(point);
- const pin=node('div',undefined,'visit-pin');pin.innerHTML='<svg viewBox="0 0 32 42" aria-hidden="true"><path d="M16 40C12 34 2 23 2 16a14 14 0 1 1 28 0c0 7-10 18-14 24Z" fill="#e88163" stroke="white" stroke-width="2"/><circle cx="16" cy="16" r="5" fill="white"/></svg>';if(group.length>1)pin.append(node('span',String(group.length),'pin-count'));
+ const pin=node('div',undefined,'visit-pin');pin.innerHTML='<svg viewBox="0 0 32 42" aria-hidden="true"><g transform="rotate(22 16 21)"><path d="M16 25L16 40" stroke="#777" stroke-width="2.5" stroke-linecap="round"/><ellipse cx="16" cy="25" rx="11" ry="4" fill="#b75d45" stroke="#fff" stroke-width=".8"/><path d="M10 10L12 24Q16 28 20 24L22 10Z" fill="#e88163"/><ellipse cx="16" cy="10" rx="12" ry="6" fill="#f4a88e" stroke="#fff" stroke-width="1.2"/><ellipse cx="13" cy="8" rx="5" ry="2" fill="#ffd9c9"/></g></svg>';if(group.length>1)pin.append(node('span',String(group.length),'pin-count'));
  const marker=L.marker(point,{title:p.place||point.join(', '),icon:L.divIcon({className:'visit-marker',html:pin,iconSize:[32,42],iconAnchor:[16,42],popupAnchor:[0,-40]})}).addTo(markers);
  if(group.length===1){marker.on('click',()=>openViewer(p));continue;}
  const content=node('div',undefined,'visit-popup');content.append(node('strong',p.place||point.join(', ')));const gallery=node('div',undefined,'visit-popup-grid');
