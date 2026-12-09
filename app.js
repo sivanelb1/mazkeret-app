@@ -381,25 +381,23 @@ $('members-close').onclick=()=>$('members-dialog').close();
 $('members-open').onclick=action(async()=>{const a=currentAlbum;const rows=ok(await client.rpc('mazkeret_members',{a:a.id}));const list=$('members-list');list.replaceChildren();for(const m of rows){const line=node('p',m.display_name||m.user_id.slice(0,8));if(a.owner_id===user.id&&m.user_id!==user.id){const b=node('button',t('הסרה'));b.onclick=action(async()=>{if(!confirm(t('למחוק לצמיתות?')))return;ok(await client.rpc('mazkeret_remove_member',{a:a.id,u:m.user_id}));$('members-dialog').close();await refresh();});line.append(b);}list.append(line);}if(a.owner_id===user.id){const requests=ok(await client.from('album_join_requests').select('user_id,display_name').eq('album_id',a.id));if(requests.length)list.append(node('h3',t('בקשות הצטרפות')));for(const r of requests){const line=node('p',r.display_name);for(const approve of [true,false]){const b=node('button',t(approve?'אישור':'דחייה'));b.onclick=action(async()=>{ok(await client.rpc('mazkeret_decide_join',{a:a.id,u:r.user_id,approve}));$('members-dialog').close();await refresh();});line.append(b);}list.append(line);}}$('members-dialog').showModal();});
 
 let map=null,markers=null;
-let mapBoundsKey='';
+let mapFrame=null,mapGroups=[],mapReady=false;
+function sendMapData(){if(!mapReady||!mapFrame||mode!=='map')return;mapFrame.contentWindow.postMessage({type:'mazkeret-map-data',language,points:mapGroups.map((g,i)=>({i,lat:Number(g[0].latitude),lng:Number(g[0].longitude),count:g.length}))},'*');}
+window.addEventListener('message',e=>{
+ if(!mapFrame||e.source!==mapFrame.contentWindow||e.origin!=='null')return;
+ if(e.data?.type==='mazkeret-map-ready'){mapReady=true;sendMapData();return;}
+ if(e.data?.type==='mazkeret-map-error'){$('map-note').textContent=t('המפה לא נטענה');return;}
+ if(e.data?.type!=='mazkeret-map-click'||mode!=='map'||!user||!Number.isInteger(e.data.i))return;
+ const group=mapGroups[e.data.i];if(!group?.length)return;
+ if(group.length===1){openViewer(group[0]);return;}
+ const panel=$('map-photos');panel.replaceChildren();const head=node('div',undefined,'map-photos-head');head.append(node('strong',group[0].place||''));const close=node('button','×');close.type='button';close.onclick=()=>panel.hidden=true;head.append(close);panel.append(head);const grid=node('div',undefined,'visit-popup-grid');for(const p of group){const b=node('button',undefined,'visit-popup-photo');b.type='button';b.setAttribute('aria-label',p.file_name);if(isPhoto(p)&&(p.thumbUrl||p.url)){const img=node('img');img.src=p.thumbUrl||p.url;img.alt=p.file_name;b.append(img);}else b.textContent=isPhoto(p)?'▧':'▶';b.onclick=()=>{panel.hidden=true;openViewer(p);};grid.append(b);}panel.append(grid);panel.hidden=false;
+});
 function renderMap(items){
- const panel=$('map-panel');panel.hidden=mode!=='map';if(panel.hidden){mapBoundsKey='';return;}
- const located=items.filter(hasTaggedLocation);
- $('map-note').textContent=t('תמונות עם מיקום: {0}',located.length);
- if(!window.L){$('map-note').textContent=t('המפה לא נטענה');return;}
- if(!map){map=L.map('photo-map').setView([20,0],2);L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);markers=L.layerGroup().addTo(map);}
- markers.clearLayers();const points=[],grouped=new Map();
- for(const p of located){const key=Number(p.latitude).toFixed(5)+','+Number(p.longitude).toFixed(5);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(p);}
- for(const group of grouped.values()){
- const p=group[0],point=[Number(p.latitude),Number(p.longitude)];points.push(point);
- const pin=node('div',undefined,'visit-pin');pin.innerHTML='<svg viewBox="0 0 32 42" aria-hidden="true"><g transform="rotate(22 16 21)"><path d="M16 25L16 40" stroke="#777" stroke-width="2.5" stroke-linecap="round"/><ellipse cx="16" cy="25" rx="11" ry="4" fill="#b75d45" stroke="#fff" stroke-width=".8"/><path d="M10 10L12 24Q16 28 20 24L22 10Z" fill="#e88163"/><ellipse cx="16" cy="10" rx="12" ry="6" fill="#f4a88e" stroke="#fff" stroke-width="1.2"/><ellipse cx="13" cy="8" rx="5" ry="2" fill="#ffd9c9"/></g></svg>';if(group.length>1)pin.append(node('span',String(group.length),'pin-count'));
- const marker=L.marker(point,{title:p.place||point.join(', '),icon:L.divIcon({className:'visit-marker',html:pin,iconSize:[32,42],iconAnchor:[16,42],popupAnchor:[0,-40]})}).addTo(markers);
- if(group.length===1){marker.on('click',()=>openViewer(p));continue;}
- const content=node('div',undefined,'visit-popup');content.append(node('strong',p.place||point.join(', ')));const gallery=node('div',undefined,'visit-popup-grid');
- for(const item of group){const b=node('button',undefined,'visit-popup-photo');b.type='button';b.setAttribute('aria-label',item.file_name);const url=item.thumbUrl||item.url;if(isPhoto(item)&&url){const img=node('img');img.src=url;img.alt=item.file_name;b.append(img);}else b.textContent=isPhoto(item)?'▧':'▶';b.onclick=()=>{map.closePopup();openViewer(item);};gallery.append(b);}content.append(gallery);marker.bindPopup(content,{maxWidth:270});
- }
- const key=JSON.stringify(points);const fit=key!==mapBoundsKey;mapBoundsKey=key;
- requestAnimationFrame(()=>{if(panel.hidden)return;map.invalidateSize();if(fit){if(points.length)map.fitBounds(points,{maxZoom:13,padding:[30,30]});else map.setView([20,0],2);}});
+ const panel=$('map-panel');panel.hidden=mode!=='map';if(panel.hidden){$('map-photos').hidden=true;return;}
+ const located=items.filter(hasTaggedLocation);$('map-note').textContent=t('תמונות עם מיקום: {0}',located.length);
+ const grouped=new Map();for(const p of located){const key=Number(p.latitude).toFixed(5)+','+Number(p.longitude).toFixed(5);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(p);}mapGroups=[...grouped.values()];
+ if(!mapFrame){mapFrame=document.createElement('iframe');mapFrame.title='MAZKERET map';mapFrame.setAttribute('sandbox','allow-scripts');mapFrame.referrerPolicy='no-referrer';mapFrame.src='./map-frame.html';$('photo-map').append(mapFrame);}
+ sendMapData();
 }
 let installPrompt=null;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;});
 $('install-app').onclick=async()=>{if(installPrompt){await installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;}else alert(t('פתחו את תפריט הדפדפן ובחרו הוספה למסך הבית. באייפון: Safari, שיתוף, הוספה למסך הבית.'));};
