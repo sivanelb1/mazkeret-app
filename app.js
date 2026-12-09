@@ -275,7 +275,7 @@ function updateResend(){
 function backToHome(){if(resendBusy)return; $('code-dialog').close();$('otp').value='';$('email').focus();}
 $('code-back').onclick=backToHome;
 async function sendCode(email){
- const redirect=new URL('/auth-language/'+language,'https://cozy-hummingbird-742939.netlify.app').href;
+ const redirect=new URL('./auth-language/'+language,location.href).href;
  ok(await client.auth.signInWithOtp({email,options:{shouldCreateUser:true,data:{language},emailRedirectTo:redirect}}));
  resendAt=Date.now()+resendDelay*1000;pendingEmail=email;updateResend();
 }
@@ -378,7 +378,7 @@ if(!config.url?.startsWith('https://') || !config.key || config.key.startsWith('
 } else if(typeof supabase==='undefined'){
   status(t("ספריית Supabase לא נטענה. יש לבדוק את חיבור האינטרנט."));
 } else {
-  client = supabase.createClient(config.url,config.key);
+  client = supabase.createClient(config.url,config.key,{auth:{storageKey:'mazkeret-app-auth-v1'}});
 
   action(session)();
   setInterval(()=>{if(user && !transfer && document.visibilityState==='visible' && $('viewer').hidden)action(refresh)();},60000);
