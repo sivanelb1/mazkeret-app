@@ -154,7 +154,7 @@ async function refresh() {
     if (currentAlbum) sessionStorage.setItem('mazkeret-open-album',currentAlbum.id);
     photos = currentAlbum ? ok(await (currentAlbum.id===requestedId&&photoFlight?photoFlight:photoQuery(currentAlbum.id))) : [];
     for(const p of photos){const old=priorPhotos.get(p.id)||previewCache.get(uid+':'+p.id);if(old&&old.storage_path===p.storage_path&&old.thumbnail_path===p.thumbnail_path){if(old.previewUntil>Date.now()){p.url=old.url;p.thumbUrl=old.thumbUrl;p.previewUntil=old.previewUntil;}}}
-    render();loadAlbumCovers().catch(console.debug);
+    mapCache=null;render();loadAlbumCovers().catch(console.debug);
     const batchPhotos=photos.slice(),aid=currentAlbum?.id;
     const alive=()=>run===previewRun&&user?.id===uid&&currentAlbum?.id===aid;
     const updatePreview=p=>{if(!alive())return;const url=p.thumbUrl||p.url;if(!url)return;previewCache.set(uid+':'+p.id,p);const tile=$('gallery').querySelector('[data-photo-id="'+p.id+'"]');const media=tile?.querySelector('img,video');if(media&&media.getAttribute('src')!==url){media.src=url;tile.classList.remove('photo-pending');}};
@@ -281,9 +281,9 @@ async function downloadBatch(list){
   status(t("קובץ ZIP מוכן להורדה."));
 }
 function openViewer(p){
-  viewing=p; zoom=1; $('edit-dialog').hidden=true; $('viewer').scrollTop=0; $('comment-text').value=''; $('viewer-content').replaceChildren(); const sequence=current(); const idx=sequence.findIndex(x=>x.id===p.id); $('viewer-count').textContent=(idx+1)+' / '+sequence.length; $('viewer-prev').disabled=idx<=0; $('viewer-next').disabled=idx<0||idx>=sequence.length-1;
+  viewing=p; zoom=1; $('edit-dialog').hidden=true; $('viewer').scrollTop=0; $('comment-text').value=''; $('viewer-content').replaceChildren(); const sequence=mapSequence(); const idx=sequence.findIndex(x=>x.id===p.id); $('viewer-count').textContent=(idx+1)+' / '+sequence.length; $('viewer-prev').disabled=idx<=0; $('viewer-next').disabled=idx<0||idx>=sequence.length-1;
   const media=node(p.mime_type.startsWith('video/')?'video':'img');
-  if(p.url||p.thumbUrl)media.src=p.url||p.thumbUrl;if(isR2(p))r2Url(p).then(url=>{if(viewing?.id===p.id)media.src=url;}).catch(()=>{});
+  if(p.url||p.thumbUrl)media.src=p.url||p.thumbUrl;if(isR2(p))r2Url(p).then(url=>{if(viewing?.id===p.id)media.src=url;}).catch(()=>{});else if(!p.url)client.storage.from(BUCKET).createSignedUrl(p.storage_path,900).then(r=>{if(viewing?.id===p.id&&r.data?.signedUrl)media.src=r.data.signedUrl;}).catch(console.debug);
   if(media.tagName==='VIDEO'){media.controls=true;media.autoplay=false;media.playsInline=true;media.preload='metadata';}
   media.alt=p.file_name; $('viewer-content').append(media);
   $('viewer-name').textContent=p.file_name;$('viewer').hidden=false; $('photo-info').textContent=[p.taken_on,p.created_at?.slice(0,10),p.place,p.event_name,...(p.people||[])].filter(Boolean).join(' · '); action(loadComments)(p); setupPhoto(p);
@@ -360,7 +360,7 @@ async function savePreference(){if(user)ok(await client.from('mazkeret_preferenc
 $('view-mode').onchange=()=>{globalFavorites=false;mode=$('view-mode').value;selectedDay=null;selectedPhotos.clear();renderGallery();};
 $('select-mode').onclick=()=>{selecting=!selecting;selectedPhotos.clear();renderGallery();};
 $('download-selected').onclick=action(()=>downloadZip(current().filter(p=>selectedPhotos.has(p.id))));
-function stepViewer(delta){if(!viewing)return;const list=current(),i=list.findIndex(p=>p.id===viewing.id);if(i>=0&&list[i+delta])openViewer(list[i+delta]);}
+function stepViewer(delta){if(!viewing)return;const list=mapSequence(),i=list.findIndex(p=>p.id===viewing.id);if(i>=0&&list[i+delta])openViewer(list[i+delta]);}
 $('viewer-prev').onclick=()=>stepViewer(-1);$('viewer-next').onclick=()=>stepViewer(1);
 $('viewer-comment').onclick=()=>{$('comment-text').scrollIntoView({block:'nearest'});$('comment-text').focus();};$('viewer-favorite').onclick=action(async()=>{const p=viewing;if(!p)return;if(favorites.has(p.id)){ok(await client.from('photo_favorites').delete().eq('photo_id',p.id).eq('user_id',user.id));favorites.delete(p.id);}else{ok(await client.from('photo_favorites').insert({user_id:user.id,photo_id:p.id}));favorites.add(p.id);}if(viewing?.id===p.id){$('viewer-favorite').classList.toggle('is-favorite',favorites.has(p.id));$('viewer-favorite').setAttribute('aria-pressed',String(favorites.has(p.id)));}renderGallery();});$('viewer-share').onclick=action(async()=>{if(viewing)await downloadOne(viewing);});for(const [id,target] of [['viewer-place','edit-place'],['viewer-people','edit-people'],['viewer-event','edit-event']])$(id).onclick=()=>{if(!viewing||!canEdit(viewing))return;openInlineEdit(id==='viewer-place'?'place':id==='viewer-people'?'people':'event');if(id!=='viewer-place')$(target).focus();};document.addEventListener('keydown',e=>{if(!viewing||document.querySelector('dialog[open]')||/INPUT|TEXTAREA|SELECT/.test(e.target.tagName))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();stepViewer(e.key==='ArrowLeft'?-1:1);}});
 
@@ -393,7 +393,11 @@ $('members-close').onclick=()=>$('members-dialog').close();
 $('members-open').onclick=action(async()=>{const a=currentAlbum;const rows=ok(await client.rpc('mazkeret_members',{a:a.id}));const list=$('members-list');list.replaceChildren();for(const m of rows){const line=node('p',m.display_name||m.user_id.slice(0,8));if(a.owner_id===user.id&&m.user_id!==user.id){const b=node('button',t('הסרה'));b.onclick=action(async()=>{if(!confirm(t('למחוק לצמיתות?')))return;ok(await client.rpc('mazkeret_remove_member',{a:a.id,u:m.user_id}));$('members-dialog').close();await refresh();});line.append(b);}list.append(line);}if(a.owner_id===user.id){const requests=ok(await client.from('album_join_requests').select('user_id,display_name').eq('album_id',a.id));if(requests.length)list.append(node('h3',t('בקשות הצטרפות')));for(const r of requests){const line=node('p',r.display_name);for(const approve of [true,false]){const b=node('button',t(approve?'אישור':'דחייה'));b.onclick=action(async()=>{ok(await client.rpc('mazkeret_decide_join',{a:a.id,u:r.user_id,approve}));$('members-dialog').close();await refresh();});line.append(b);}list.append(line);}}const tagArea=$('album-tags');tagArea.replaceChildren();const tagButton=node('button',t('תיוג חברים'));tagButton.onclick=action(()=>showAccountTags(a));tagArea.append(tagButton);if(a.owner_id===user.id)await appendFriendInvitePicker(a,list,rows);$('members-dialog').showModal();});
 
 let map=null,markers=null;
-let mapFrame=null,mapGroups=[],mapReady=false;
+let mapFrame=null,mapGroups=[],mapReady=false,mapAlbum='all',mapItems=[],mapRun=0,mapCache=null;
+const mapAllLabel=()=>language==='he'?'כל האלבומים':'All albums';
+$('map-album').onchange=()=>{mapAlbum=$('map-album').value;$('map-photos').hidden=true;renderMap(current());};
+async function loadMapItems(uid,ids){const rows=[];for(let offset=0;;offset+=500){const batch=ok(await client.from('photos').select('*').in('album_id',ids).not('latitude','is',null).not('longitude','is',null).order('id').range(offset,offset+499));rows.push(...batch.filter(hasTaggedLocation));if(batch.length<500)break;if(user?.id!==uid)return [];}return rows;}
+function mapSequence(){return mode==='map'?mapItems:current();}
 const mapLanguage=()=>{const v=localStorage.getItem('mazkeret-map-language');return ['he','en'].includes(v)?v:language==='he'?'he':'en';};
 $('map-language').addEventListener('change',()=>{localStorage.setItem('mazkeret-map-language',$('map-language').value);sendMapData();});
 function albumPinHue(id){let h=2166136261;for(const c of String(id||'')){h=Math.imul(h^c.charCodeAt(0),16777619);}return (h>>>0)%360;}
@@ -405,11 +409,12 @@ window.addEventListener('message',e=>{
  if(e.data?.type!=='mazkeret-map-click'||mode!=='map'||!user||!Number.isInteger(e.data.i))return;
  const group=mapGroups[e.data.i];if(!group?.length)return;
  if(group.length===1){openViewer(group[0]);return;}
- const panel=$('map-photos');panel.replaceChildren();const head=node('div',undefined,'map-photos-head');head.append(node('strong',group[0].place||''));const close=node('button','×');close.type='button';close.onclick=()=>panel.hidden=true;head.append(close);panel.append(head);const grid=node('div',undefined,'visit-popup-grid');for(const p of group){const b=node('button',undefined,'visit-popup-photo');b.type='button';b.setAttribute('aria-label',p.file_name);if(isPhoto(p)&&(p.thumbUrl||p.url)){const img=node('img');img.src=p.thumbUrl||p.url;img.alt=p.file_name;b.append(img);}else b.textContent=isPhoto(p)?'▧':'▶';b.onclick=()=>{panel.hidden=true;openViewer(p);};grid.append(b);}panel.append(grid);panel.hidden=false;
+ const panel=$('map-photos');panel.replaceChildren();const head=node('div',undefined,'map-photos-head');head.append(node('strong',group[0].place||''));const close=node('button','×');close.type='button';close.onclick=()=>panel.hidden=true;head.append(close);panel.append(head);const grid=node('div',undefined,'visit-popup-grid');for(const p of group){const b=node('button',undefined,'visit-popup-photo');b.type='button';b.setAttribute('aria-label',p.file_name);if(isPhoto(p)&&(p.thumbUrl||p.url)){const img=node('img');img.src=p.thumbUrl||p.url;img.alt=p.file_name;b.append(img);}else {b.textContent=isPhoto(p)?'▧':'▶';if(isPhoto(p)){const kind=p.thumbnail_path?'thumbnail':'original';const flight=isR2(p)?r2Url(p,kind):client.storage.from(BUCKET).createSignedUrl(p.thumbnail_path||p.storage_path,900).then(r=>r.data?.signedUrl);flight.then(url=>{if(url&&b.isConnected){const img=node('img');img.src=url;img.alt=p.file_name;b.replaceChildren(img);}}).catch(console.debug);}}b.onclick=()=>{panel.hidden=true;openViewer(p);};grid.append(b);}panel.append(grid);panel.hidden=false;
 });
-function renderMap(items){
- const panel=$('map-panel');panel.hidden=mode!=='map';if(panel.hidden){$('map-photos').hidden=true;if(mapFrame){mapFrame.remove();mapFrame=null;mapReady=false;}mapGroups=[];return;}
- $('map-language').value=mapLanguage();const located=items.filter(hasTaggedLocation);$('map-note').textContent=t('תמונות עם מיקום: {0}',located.length);
+async function renderMap(items){
+ const run=++mapRun;
+ const panel=$('map-panel');panel.hidden=mode!=='map';if(panel.hidden){$('map-photos').hidden=true;if(mapFrame){mapFrame.remove();mapFrame=null;mapReady=false;}mapGroups=[];mapItems=[];return;}
+ $('map-language').value=mapLanguage();const picker=$('map-album');if(mapAlbum!=='all'&&!albums.some(a=>a.id===mapAlbum))mapAlbum='all';picker.replaceChildren(new Option(mapAllLabel(),'all'),...albums.map(a=>new Option(a.name,a.id)));picker.value=mapAlbum;const uid=user?.id,ids=albums.map(a=>a.id).sort(),key=uid+':'+ids.join(',');let rows;try{if(!ids.length)rows=[];else{if(!mapCache||mapCache.key!==key||mapCache.until<Date.now())mapCache={key,until:Date.now()+30000,flight:loadMapItems(uid,ids)};rows=await mapCache.flight;}}catch(e){if(mapCache?.key===key)mapCache=null;if(run===mapRun)$('map-note').textContent=e.message;return;}if(run!==mapRun||user?.id!==uid||mode!=='map')return;const known=new Map(photos.map(p=>[p.id,p]));const located=rows.filter(p=>mapAlbum==='all'||p.album_id===mapAlbum).map(p=>known.get(p.id)||p);mapItems=located;$('map-note').textContent=t('תמונות עם מיקום: {0}',located.length);
  const grouped=new Map();for(const p of located){const key=p.album_id+':'+Number(p.latitude).toFixed(5)+','+Number(p.longitude).toFixed(5);if(!grouped.has(key))grouped.set(key,[]);grouped.get(key).push(p);}mapGroups=[...grouped.values()];
  if(!mapFrame){mapFrame=document.createElement('iframe');mapFrame.title='MAZKERET map';mapFrame.setAttribute('sandbox','allow-scripts');mapFrame.referrerPolicy='no-referrer';mapFrame.src='./map-frame.html?v=6';$('photo-map').append(mapFrame);}
  sendMapData();
