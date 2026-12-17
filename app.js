@@ -328,7 +328,7 @@ authSubmit('code-form',"מאמת קוד…",async()=>{
   ok(await client.auth.verifyOtp({email:pendingEmail,token:$('otp').value.trim(),type:'email'}));
   $('code-dialog').close();$('otp').value='';pendingEmail='';resendAt=0;updateResend();await session(language);status(t("התחברת בהצלחה!"));
 });
-$('logout').addEventListener('click',action(async()=>{ok(await client.auth.signOut());location.reload();}));
+$('logout').addEventListener('click',action(async()=>{await disablePush();ok(await client.auth.signOut());location.reload();}));
 $('new-album').addEventListener('click',action(addAlbum));
 $('share').addEventListener('click',action(()=>shareAlbum(false)));
 $('regenerate').addEventListener('click',action(()=>shareAlbum(true)));
@@ -553,3 +553,7 @@ function switchAppView(m){globalFavorites=false;mode=m;$('view-mode').value=m===
 for(const [id,m] of [['tab-feed','all'],['tab-map','map'],['tab-calendar','dates'],['tab-plans','plans'],['nav-home','all']])$(id).onclick=()=>switchAppView(m);
 $('nav-add').onclick=()=>currentAlbum?$('upload').click():$('new-album').click();$('app-new').onclick=()=>$('new-album').click();$('nav-profile').onclick=()=> $('profile-open').click();$('nav-favorites').onclick=()=>$('global-favorites').click();$('nav-albums').onclick=()=>{switchAppView('all');document.querySelector('.app-scroll').scrollTop=0;$('album-tiles').scrollIntoView({block:'nearest'});};
 })();
+async function pushCall(body){return ok(await client.functions.invoke('mazkeret-push',{body}));}
+async function disablePush(){if(!('serviceWorker' in navigator))return;const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager?.getSubscription();if(sub){await pushCall({action:'remove',endpoint:sub.endpoint});await sub.unsubscribe();}}
+$('push-enable').onclick=action(async()=>{if(!user||!('Notification' in window)||!('PushManager' in window))throw Error(t('פעולה נכשלה'));const uid=user.id;const permission=await Notification.requestPermission();if(permission!=='granted'||user?.id!==uid)return;const reg=await navigator.serviceWorker.ready;const config=await pushCall({action:'config'});if(user?.id!==uid||!config.ready)return;const key=Uint8Array.from(atob(config.publicKey.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-config.publicKey.length%4)%4)),c=>c.charCodeAt(0));let sub=await reg.pushManager.getSubscription();if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});if(user?.id!==uid){await sub.unsubscribe();return;}await pushCall({action:'subscribe',subscription:sub.toJSON()});status(t('התראות Push הופעלו'));});
+$('push-disable').onclick=action(async()=>{await disablePush();status(t('התראות Push כובו'));});
