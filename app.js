@@ -367,11 +367,7 @@ function setupPhoto(p){const existing=document.getElementById('photo-account-tag
  $('delete-photo').hidden=!canEdit(p);$('set-cover').hidden=albums.find(a=>a.id===p.album_id)?.owner_id!==user.id;
  $('photo-info').textContent=t('תאריך צילום')+': '+p.taken_on+' · '+t('תאריך העלאה')+': '+p.created_at?.slice(0,10)+' · '+[p.place,p.event_name].filter(Boolean).join(' · ');
  const links=$('person-links');links.replaceChildren();for(const name of p.people||[]){const b=node('button','@'+name);b.onclick=()=>{closeViewer();globalFavorites=false;mode='people';$('view-mode').value=mode;query=name.toLocaleLowerCase();$('photo-search').value=name;selectedDay=null;renderGallery();};links.append(b);}
- action(async()=>{const rows=ok(await client.rpc('mazkeret_members',{a:p.album_id}));if(viewing?.id===p.id)$('photo-info').append(document.createTextNode(' · '+t('הועלה על ידי')+': '+(rows.find(x=>x.user_id===p.uploader_id)?.display_name||p.uploader_id.slice(0,8))));function openPushSettings(first=false){$('push-message').textContent='';$('push-settings').showModal();}
-$('push-settings-link').onclick=()=>{$('notifications-dialog').close();openPushSettings();};
-$('profile-push').onclick=()=>{$('profile-dialog').close();openPushSettings();};
-$('push-later').onclick=()=>{if(user&&!localStorage.getItem('mazkeret-push-choice:'+user.id))localStorage.setItem('mazkeret-push-choice:'+user.id,'later');$('push-settings').close();if(profileIntroUser===user?.id&&!$('profile-dialog').open)$('profile-dialog').showModal();};
-})();
+ action(async()=>{const rows=ok(await client.rpc('mazkeret_members',{a:p.album_id}));if(viewing?.id===p.id)$('photo-info').append(document.createTextNode(' · '+t('הועלה על ידי')+': '+(rows.find(x=>x.user_id===p.uploader_id)?.display_name||p.uploader_id.slice(0,8))));})();
 }
 $('profile-open').onclick=()=>{loadOwnHandle().catch(console.debug);$('default-view').value=defaultMode;$('profile-dialog').showModal();};$('profile-close').onclick=()=>$('profile-dialog').close();
 $('profile-form').onsubmit=action(async e=>{e.preventDefault();if($('friend-handle').value.trim())await saveOwnHandle();defaultMode=$('default-view').value;ok(await client.from('mazkeret_preferences').upsert({user_id:user.id,avatar_data:avatarData,language,view_mode:defaultMode,profile_intro_seen:true}));profileIntroUser=null;$('profile-intro').hidden=true;$('profile-dialog').close();status(t('נשמר'));});
@@ -560,5 +556,10 @@ async function pushCall(body){return ok(await client.functions.invoke('mazkeret-
 async function disablePush(){if(!('serviceWorker' in navigator))return;const reg=await navigator.serviceWorker.getRegistration();const sub=await reg?.pushManager?.getSubscription();if(sub){await pushCall({action:'remove',endpoint:sub.endpoint});await sub.unsubscribe();}}
 $('push-enable').onclick=action(async()=>{if(!user||!('Notification' in window)||!('PushManager' in window)){$('push-message').textContent=t('יש לפתוח את האפליקציה ממסך הבית במכשיר תומך');return;}const uid=user.id;const permission=await Notification.requestPermission();if(permission!=='granted'||user?.id!==uid){$('push-message').textContent=t('יש לאפשר התראות בהגדרות המכשיר');return;}const reg=await navigator.serviceWorker.ready;const config=await pushCall({action:'config'});if(user?.id!==uid||!config.ready)return;const key=Uint8Array.from(atob(config.publicKey.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-config.publicKey.length%4)%4)),c=>c.charCodeAt(0));let sub=await reg.pushManager.getSubscription();if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});if(user?.id!==uid){await sub.unsubscribe();return;}await pushCall({action:'subscribe',subscription:sub.toJSON()});localStorage.setItem('mazkeret-push-choice:'+uid,'yes');$('push-message').textContent=t('התראות Push הופעלו');});
 $('push-disable').onclick=action(async()=>{await disablePush();if(user)localStorage.setItem('mazkeret-push-choice:'+user.id,'no');$('push-message').textContent=t('התראות Push כובו');});
+
+function openPushSettings(first=false){$('push-message').textContent='';$('push-settings').showModal();}
+$('push-settings-link').onclick=()=>{$('notifications-dialog').close();openPushSettings();};
+$('profile-push').onclick=()=>{$('profile-dialog').close();openPushSettings();};
+$('push-later').onclick=()=>{if(user&&!localStorage.getItem('mazkeret-push-choice:'+user.id))localStorage.setItem('mazkeret-push-choice:'+user.id,'later');$('push-settings').close();if(profileIntroUser===user?.id&&!$('profile-dialog').open)$('profile-dialog').showModal();};
 
 })();
