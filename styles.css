@@ -78,3 +78,5 @@ dialog{border:1px solid #e8e1d8;border-radius:20px;padding:24px;width:min(420px,
 
 /* Keep approved bell geometry, reduce header footprint. */
 .app-top button#app-notifications{flex:0 0 40px!important;width:40px!important;height:40px!important;min-width:40px!important}.app-top button#app-notifications svg.notification-bell-art{width:40px!important;height:40px!important}.app-top button#app-notifications span#notification-count:not([hidden]){min-width:16px!important;height:16px!important;font-size:10px!important;padding:0 3px!important}
+
+.app-top button#app-notifications{flex:0 0 36px!important;width:36px!important;height:36px!important;min-width:36px!important}.app-top button#app-notifications svg.notification-bell-art{width:36px!important;height:36px!important}.app-top button#app-notifications span#notification-count:not([hidden]){min-width:15px!important;height:15px!important;font-size:9px!important;padding:0 3px!important}
