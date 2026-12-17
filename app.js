@@ -53,16 +53,30 @@ function makeCover(album) {
   const p = photos.find(p => p.id === album?.cover_photo_id && isPhoto(p) && (p.thumbUrl||p.url)) || photos.find(p => isPhoto(p) && (p.thumbUrl||p.url));
   $('album-cover').style.backgroundImage = p ? `url(${JSON.stringify(p.thumbUrl||p.url)})` : '';
 }
+const albumCoverCache=new Map();let coverRun=0;
+async function loadAlbumCovers(){
+ const run=++coverRun,uid=user?.id;if(!uid)return;
+ const snapshot=albums.slice();const valid=new Set(snapshot.map(a=>uid+':'+a.id));for(const k of albumCoverCache.keys())if(!valid.has(k))albumCoverCache.delete(k);
+ const pending=snapshot.filter(a=>{const c=albumCoverCache.get(uid+':'+a.id);return !c||c.cover!==a.cover_photo_id||c.until<Date.now();});
+ for(let j=0;j<pending.length;j+=4){await Promise.all(pending.slice(j,j+4).map(async a=>{try{
+ let p=a.cover_photo_id?ok(await client.from('photos').select('id,album_id,storage_path,thumbnail_path,mime_type').eq('album_id',a.id).eq('id',a.cover_photo_id).maybeSingle()):null;
+ if(!p||!isPhoto(p))p=ok(await client.from('photos').select('id,album_id,storage_path,thumbnail_path,mime_type').eq('album_id',a.id).like('mime_type','image/%').order('taken_on',{ascending:false}).limit(1).maybeSingle());
+ if(!p||run!==coverRun||user?.id!==uid)return;
+ const existing=photos.find(x=>x.id===p.id);let url=existing?.thumbUrl||existing?.url;
+ if(!url){if(isR2(p)){url=p.thumbnail_path?await r2Url(p,'thumbnail').catch(()=>null):null;if(!url)url=await r2Url(p);}else{url=ok(await client.storage.from(BUCKET).createSignedUrl(p.thumbnail_path||p.storage_path,900)).signedUrl;}}
+ if(run===coverRun&&user?.id===uid&&url){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url,until:Date.now()+240000});const tile=[...$('album-tiles').children].find(x=>x.dataset.albumId===a.id);if(tile)tile.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(url)+')';}
+ }catch(e){console.debug(e);}}));if(run!==coverRun||user?.id!==uid)return;}
+}
 function renderTiles() {
   $('album-tiles').replaceChildren(...albums.map(a => {
     const btn = node('button', undefined, 'album-tile' + (a.id === currentAlbum?.id ? ' active' : ''));
-    const pic = node('div', undefined, 'tile-pic');
+    btn.dataset.albumId=a.id;const pic = node('div', undefined, 'tile-pic');const cached=albumCoverCache.get(user?.id+':'+a.id);if(cached&&cached.cover===a.cover_photo_id&&cached.until>Date.now())pic.style.backgroundImage='url('+JSON.stringify(cached.url)+')';
     if (a.id === currentAlbum?.id) {
       const p = photos.find(p => p.id === a.cover_photo_id && isPhoto(p) && (p.thumbUrl||p.url)) || photos.find(p => isPhoto(p) && (p.thumbUrl||p.url));
       if (p) pic.style.backgroundImage = `url(${JSON.stringify(p.thumbUrl||p.url)})`;
     }
     btn.append(pic, node('strong', a.name), node('small', a.owner_id === user?.id ? t("האלבום שלי") : t("אלבום משותף")));
-    btn.addEventListener('click', action(async () => { globalFavorites=false;currentAlbum = a; selectedDay = null; selectedPhotos.clear();selecting=false; await refresh(); }));
+    btn.addEventListener('click', action(async () => { if(loading)return;globalFavorites=false;currentAlbum = a; selectedDay = null; selectedPhotos.clear();selecting=false; await refresh(); }));
     return btn;
   }));
 }
@@ -137,19 +151,19 @@ async function refresh() {
     currentAlbum = albums.find(a=>a.id===priorId) || albums.find(a=>a.id===requested) || albums[0] || null;
     if (currentAlbum) sessionStorage.setItem('mazkeret-open-album',currentAlbum.id);
     photos = currentAlbum ? ok(await client.from('photos').select('*').eq('album_id',currentAlbum.id).order('taken_on',{ascending:false}).order('created_at',{ascending:false})) : [];
-    for(const p of photos){const old=priorPhotos.get(p.id);if(old&&old.storage_path===p.storage_path&&old.thumbnail_path===p.thumbnail_path){p.url=old.url;p.thumbUrl=old.thumbUrl;}}
-    render();
+    for(const p of photos){const old=priorPhotos.get(p.id);if(old&&old.storage_path===p.storage_path&&old.thumbnail_path===p.thumbnail_path){if(old.previewUntil>Date.now()){p.url=old.url;p.thumbUrl=old.thumbUrl;p.previewUntil=old.previewUntil;}}}
+    render();loadAlbumCovers().catch(console.debug);
     const updatePreviews=()=>{for(const tile of $('gallery').querySelectorAll('[data-photo-id]')){const p=photos.find(x=>x.id===tile.dataset.photoId);if(!p)continue;const media=tile.querySelector('img,video'),url=p.thumbUrl||p.url;if(url&&media&&media.getAttribute('src')!==url){media.src=url;tile.classList.remove('photo-pending');}}};
     for(let i=0;i<photos.length;i+=100){
-      const chunk=photos.slice(i,i+100).filter(p=>!isR2(p));
+      const chunk=photos.slice(i,i+100).filter(p=>!isR2(p)&&!(p.previewUntil>Date.now()&&(p.thumbUrl||p.url)));
       if(!chunk.length)continue;
       const signed=ok(await client.storage.from(BUCKET).createSignedUrls(chunk.map(p=>p.storage_path),3600));
-      chunk.forEach((p,k)=>{p.url=signed[k]?.signedUrl || '';});
+      chunk.forEach((p,k)=>{p.url=signed[k]?.signedUrl || '';if(p.url)p.previewUntil=Date.now()+240000;});
       const thumbs=chunk.filter(p=>p.thumbnail_path); if(thumbs.length){const result=await client.storage.from(BUCKET).createSignedUrls(thumbs.map(p=>p.thumbnail_path),3600);if(!result.error)thumbs.forEach((p,k)=>p.thumbUrl=result.data[k]?.signedUrl||'');}
     }
     updatePreviews();
-    const remote=photos.filter(isR2);
-    for(let i=0;i<remote.length;i+=8){await Promise.all(remote.slice(i,i+8).map(async p=>{try{if(isPhoto(p)&&p.thumbnail_path){p.thumbUrl=await r2Url(p,'thumbnail').catch(()=>null);if(!p.thumbUrl)p.url=await r2Url(p);}else p.url=await r2Url(p);}catch(e){p.url='';}}));updatePreviews();}
+    const remote=photos.filter(p=>isR2(p)&&!(p.previewUntil>Date.now()&&(p.thumbUrl||p.url)));
+    for(let i=0;i<remote.length;i+=8){await Promise.all(remote.slice(i,i+8).map(async p=>{try{if(isPhoto(p)&&p.thumbnail_path){p.thumbUrl=await r2Url(p,'thumbnail').catch(()=>null);if(!p.thumbUrl)p.url=await r2Url(p);}else p.url=await r2Url(p);if(p.thumbUrl||p.url)p.previewUntil=Date.now()+240000;}catch(e){p.url='';}}));updatePreviews();}
     const fav=await client.from('photo_favorites').select('photo_id').eq('user_id',user.id); if(!fav.error)favorites=new Set(fav.data.map(x=>x.photo_id));if(globalFavorites){favoritePhotos=favoritePhotos.filter(p=>favorites.has(p.id)&&albums.some(a=>a.id===p.album_id));for(const p of favoritePhotos){if(isR2(p)){try{p.url=await r2Url(p);p.thumbUrl=p.thumbnail_path?await r2Url(p,'thumbnail').catch(()=>p.url):p.url;}catch{p.url='';p.thumbUrl='';}}else{const r=await client.storage.from(BUCKET).createSignedUrl(p.storage_path,900);p.url=r.data?.signedUrl||'';}}favoritePhotos=favoritePhotos.filter(p=>p.url);}
     render();
   } finally { loading=false; }
