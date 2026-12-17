@@ -467,14 +467,17 @@ $('edit-place').oninput=()=>{
 
 let notificationItems=[],notificationBusy=false,notificationOwner=null,remoteSeen=new Set(),notificationFlight=null;
 function resetNotifications(){notificationItems=[];notificationOwner=null;remoteSeen=new Set();$('notification-count').hidden=true;$('notifications-list').replaceChildren();if($('notifications-dialog').open)$('notifications-dialog').close();}
-async function markNotifications(ids,uid){if(user?.id!==uid)return;for(const id of ids){const result=await client.from('mazkeret_notification_reads').insert({notification_id:id});if(result.error&&result.error.code!=='23505')throw result.error;if(user?.id!==uid)return;remoteSeen.add(id);}try{localStorage.setItem(notificationKey(),JSON.stringify([...notificationSeen()].slice(-1000)));}catch{}updateNotificationBadge();}
+async function markNotifications(ids,uid){if(user?.id!==uid)return;for(const id of ids){const result=await client.from('mazkeret_notification_reads').insert({notification_id:id});if(result.error&&result.error.code!=='23505')throw result.error;if(user?.id!==uid)return;remoteSeen.add(id);}updateNotificationBadge();}
 function updateNotificationBadge(){const seen=notificationSeen(),count=notificationItems.filter(x=>!seen.has(x.id)).length;$('notification-count').hidden=!count;$('notification-count').textContent=count>99?'99+':String(count);}
 function loadNotifications(){if(!user)return Promise.resolve();if(notificationFlight)return notificationFlight;notificationFlight=fetchNotifications().finally(()=>{notificationFlight=null;});return notificationFlight;}
 const notificationKey=()=> 'mazkeret-notifications-read:'+user.id;
+async function migrateNotificationReads(uid){const key='mazkeret-notifications-read:'+uid;let raw;try{raw=localStorage.getItem(key);}catch{return;}if(!raw)return;let ids;try{ids=JSON.parse(raw);}catch{return;}if(!Array.isArray(ids))return;ids=[...new Set(ids.filter(x=>typeof x==='string'&&x.length>0&&x.length<=250))];for(const id of ids){if(user?.id!==uid)return;const result=await client.from('mazkeret_notification_reads').insert({notification_id:id});if(result.error&&result.error.code!=='23505')throw result.error;}if(user?.id===uid){try{if(localStorage.getItem(key)===raw)localStorage.removeItem(key);}catch{}}}
+
 function notificationSeen(){return notificationOwner===user?.id?new Set(remoteSeen):new Set();}
 async function fetchNotifications(){
  if(!user||notificationBusy)return;notificationBusy=true;const uid=user.id;
  try{
+ await migrateNotificationReads(uid);if(user?.id!==uid)return;
  const owned=albums.filter(x=>x.owner_id===uid).map(x=>x.id),ids=albums.map(x=>x.id),names=new Map(albums.map(x=>[x.id,x.name]));
  const since=new Date(Date.now()-30*86400000).toISOString();
  const [requests,newPhotos,myPhotos,memberships]=await Promise.all([
