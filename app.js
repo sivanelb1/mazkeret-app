@@ -106,13 +106,13 @@ function renderGallery() {
   if (!items.length) { grid.append(node('p',mode==='map'?t('תמונות עם מיקום: {0}',0):selectedDay?t("עדיין אין תמונות ביום הזה. אפשר להוסיף תמונות."):t("עוד לא העליתם זיכרונות לאלבום הזה."),'empty-note')); return; }
   const groupKey=p=>mode==='people'?(p.people||[]).join(', '):mode==='places'?p.place:mode==='events'?p.event_name:mode==='dates'?p.taken_on:'';
   const ordered=['people','places','events','dates'].includes(mode)?[...items].sort((a,b)=>(groupKey(a)||'').localeCompare(groupKey(b)||'')):items;
-  let previous=null;
+  let previous=null,photoIndex=0;
   for (const p of ordered) {
     const group=groupKey(p)||t('ללא סיווג'); if(['people','places','events','dates'].includes(mode)&&group!==previous){grid.append(node('h3',group,'group-heading'));previous=group;}
     const tile=node('div',undefined,'photo');tile.dataset.photoId=p.id;
     const view=node(p.mime_type.startsWith('video/')?'video':'img');
-    const preview=isPhoto(p)?p.thumbUrl||p.url:p.url;if(preview)view.src=preview;else tile.classList.add('photo-pending');view.loading=grid.querySelectorAll('.photo').length<12?'eager':'lazy';view.decoding='async';view.addEventListener('error',async()=>{if(view.dataset.retried||!user||!view.isConnected)return;view.dataset.retried='1';try{const kind=isPhoto(p)&&p.thumbnail_path?'thumbnail':'original';const path=kind==='thumbnail'?p.thumbnail_path:p.storage_path;const url=isR2(p)?await r2Url(p,kind):ok(await client.storage.from(BUCKET).createSignedUrl(path,3600)).signedUrl;if(!view.isConnected)return;if(kind==='thumbnail')p.thumbUrl=url;else p.url=url;view.src=url;tile.classList.remove('photo-pending');}catch(e){console.debug(e);}});view.setAttribute('aria-label',p.file_name);
-    if(view.tagName==='VIDEO'){view.muted=true;view.playsInline=true;view.preload='metadata';tile.append(node('span','▶','video-marker'));}
+    const preview=isPhoto(p)?p.thumbUrl||p.url:p.url;if(preview)view.src=preview;else tile.classList.add('photo-pending');view.loading=photoIndex++<12?'eager':'lazy';view.decoding='async';view.addEventListener('error',async()=>{if(view.dataset.retried||!user||!view.isConnected)return;view.dataset.retried='1';try{const kind=isPhoto(p)&&p.thumbnail_path?'thumbnail':'original';const path=kind==='thumbnail'?p.thumbnail_path:p.storage_path;const url=isR2(p)?await r2Url(p,kind):ok(await client.storage.from(BUCKET).createSignedUrl(path,3600)).signedUrl;if(!view.isConnected)return;if(kind==='thumbnail')p.thumbUrl=url;else p.url=url;view.src=url;tile.classList.remove('photo-pending');}catch(e){console.debug(e);}});view.setAttribute('aria-label',p.file_name);
+    if(view.tagName==='VIDEO'){view.muted=true;view.playsInline=true;view.preload='none';tile.append(node('span','▶','video-marker'));}
     view.addEventListener('click',()=>{if(!selecting)return openViewer(p);if(selectedPhotos.has(p.id))selectedPhotos.delete(p.id);else selectedPhotos.add(p.id);renderGallery();}); if(selecting){tile.classList.toggle('selected-photo',selectedPhotos.has(p.id));const check=node('span',selectedPhotos.has(p.id)?'✓':'○','selection-mark');tile.append(check);}
     const button=node('button','↓','download-btn'); button.type='button'; button.setAttribute('aria-label',t("הורדת ")+p.file_name);
     button.addEventListener('click',action(()=>downloadOne(p)));
@@ -129,7 +129,7 @@ function render() {
   makeCover(currentAlbum); renderCalendar(); renderGallery();
 }
 let checkingAlbum=false;
-const metadataKey=rows=>JSON.stringify(rows.map(({url,thumbUrl,...p})=>p));
+const metadataKey=rows=>JSON.stringify(rows.map(({url,thumbUrl,previewUntil,...p})=>p));
 async function checkAlbumChanges(){
  if(checkingAlbum||loading||!user)return;checkingAlbum=true;
  const uid=user.id,aid=currentAlbum?.id;
@@ -141,31 +141,28 @@ async function checkAlbumChanges(){
  if(metadataKey(nextAlbums)!==metadataKey(albums)||metadataKey(nextPhotos)!==metadataKey(photos)||f.length!==favorites.size||f.some(x=>!favorites.has(x.photo_id)))await refresh();
  }finally{checkingAlbum=false;}
 }
+const previewCache=new Map();let previewRun=0;
 async function refresh() {
   if (!client || !user || loading) return;
   loading = true;
   try {
-    const priorId = currentAlbum?.id; const priorPhotos=new Map(photos.map(p=>[p.id,p]));
+    const priorId = currentAlbum?.id;const uid=user.id,run=++previewRun;for(const p of photos)if(p.previewUntil>Date.now())previewCache.set(uid+':'+p.id,p);for(const [k,p] of previewCache)if(!k.startsWith(uid+':')||p.previewUntil<=Date.now())previewCache.delete(k);while(previewCache.size>1500)previewCache.delete(previewCache.keys().next().value);const priorPhotos=new Map(photos.map(p=>[p.id,p]));
     albums = ok(await client.from('albums').select('*').order('created_at',{ascending:false}));
     const requested = sessionStorage.getItem('mazkeret-open-album');
     currentAlbum = albums.find(a=>a.id===priorId) || albums.find(a=>a.id===requested) || albums[0] || null;
     if (currentAlbum) sessionStorage.setItem('mazkeret-open-album',currentAlbum.id);
     photos = currentAlbum ? ok(await client.from('photos').select('*').eq('album_id',currentAlbum.id).order('taken_on',{ascending:false}).order('created_at',{ascending:false})) : [];
-    for(const p of photos){const old=priorPhotos.get(p.id);if(old&&old.storage_path===p.storage_path&&old.thumbnail_path===p.thumbnail_path){if(old.previewUntil>Date.now()){p.url=old.url;p.thumbUrl=old.thumbUrl;p.previewUntil=old.previewUntil;}}}
+    for(const p of photos){const old=priorPhotos.get(p.id)||previewCache.get(uid+':'+p.id);if(old&&old.storage_path===p.storage_path&&old.thumbnail_path===p.thumbnail_path){if(old.previewUntil>Date.now()){p.url=old.url;p.thumbUrl=old.thumbUrl;p.previewUntil=old.previewUntil;}}}
     render();loadAlbumCovers().catch(console.debug);
-    const updatePreviews=()=>{for(const tile of $('gallery').querySelectorAll('[data-photo-id]')){const p=photos.find(x=>x.id===tile.dataset.photoId);if(!p)continue;const media=tile.querySelector('img,video'),url=p.thumbUrl||p.url;if(url&&media&&media.getAttribute('src')!==url){media.src=url;tile.classList.remove('photo-pending');}}};
-    for(let i=0;i<photos.length;i+=100){
-      const chunk=photos.slice(i,i+100).filter(p=>!isR2(p)&&!(p.previewUntil>Date.now()&&(p.thumbUrl||p.url)));
-      if(!chunk.length)continue;
-      const signed=ok(await client.storage.from(BUCKET).createSignedUrls(chunk.map(p=>p.storage_path),3600));
-      chunk.forEach((p,k)=>{p.url=signed[k]?.signedUrl || '';if(p.url)p.previewUntil=Date.now()+240000;});
-      const thumbs=chunk.filter(p=>p.thumbnail_path); if(thumbs.length){const result=await client.storage.from(BUCKET).createSignedUrls(thumbs.map(p=>p.thumbnail_path),3600);if(!result.error)thumbs.forEach((p,k)=>p.thumbUrl=result.data[k]?.signedUrl||'');}
-    }
-    updatePreviews();
-    const remote=photos.filter(p=>isR2(p)&&!(p.previewUntil>Date.now()&&(p.thumbUrl||p.url)));
-    for(let i=0;i<remote.length;i+=8){await Promise.all(remote.slice(i,i+8).map(async p=>{try{if(isPhoto(p)&&p.thumbnail_path){p.thumbUrl=await r2Url(p,'thumbnail').catch(()=>null);if(!p.thumbUrl)p.url=await r2Url(p);}else p.url=await r2Url(p);if(p.thumbUrl||p.url)p.previewUntil=Date.now()+240000;}catch(e){p.url='';}}));updatePreviews();}
+    const batchPhotos=photos.slice(),aid=currentAlbum?.id;
+    const alive=()=>run===previewRun&&user?.id===uid&&currentAlbum?.id===aid;
+    const updatePreview=p=>{if(!alive())return;const url=p.thumbUrl||p.url;if(!url)return;previewCache.set(uid+':'+p.id,p);const tile=$('gallery').querySelector('[data-photo-id="'+p.id+'"]');const media=tile?.querySelector('img,video');if(media&&media.getAttribute('src')!==url){media.src=url;tile.classList.remove('photo-pending');}};
+    const pending=batchPhotos.filter(p=>!(p.previewUntil>Date.now()&&(p.thumbUrl||p.url)));
+    const priority=new Set(current().slice(0,24).map(p=>p.id));pending.sort((a,b)=>Number(priority.has(b.id))-Number(priority.has(a.id)));
+    const loadPreviews=async()=>{let cursor=0;const worker=async()=>{while(alive()&&cursor<pending.length){const p=pending[cursor++];try{const thumb=isPhoto(p)&&p.thumbnail_path;let url;if(isR2(p)){if(thumb)url=await r2Url(p,'thumbnail').catch(()=>null);if(url)p.thumbUrl=url;else p.url=await r2Url(p);}else{if(thumb){const res=await client.storage.from(BUCKET).createSignedUrl(p.thumbnail_path,900);url=res.data?.signedUrl;if(url)p.thumbUrl=url;}if(!url)p.url=ok(await client.storage.from(BUCKET).createSignedUrl(p.storage_path,900)).signedUrl;}if(!alive())return;if(p.thumbUrl||p.url){p.previewUntil=Date.now()+600000;updatePreview(p);}}catch(e){console.debug(e);}}};await Promise.all(Array.from({length:Math.min(8,pending.length)},worker));if(alive()){makeCover(currentAlbum);renderTiles();renderCalendar();if(mode==='map')renderMap(current());}};
+    loadPreviews().catch(console.debug);
     const fav=await client.from('photo_favorites').select('photo_id').eq('user_id',user.id); if(!fav.error)favorites=new Set(fav.data.map(x=>x.photo_id));if(globalFavorites){favoritePhotos=favoritePhotos.filter(p=>favorites.has(p.id)&&albums.some(a=>a.id===p.album_id));for(const p of favoritePhotos){if(isR2(p)){try{p.url=await r2Url(p);p.thumbUrl=p.thumbnail_path?await r2Url(p,'thumbnail').catch(()=>p.url):p.url;}catch{p.url='';p.thumbUrl='';}}else{const r=await client.storage.from(BUCKET).createSignedUrl(p.storage_path,900);p.url=r.data?.signedUrl||'';}}favoritePhotos=favoritePhotos.filter(p=>p.url);}
-    render();
+    if(globalFavorites)render();else for(const tile of $('gallery').querySelectorAll('[data-photo-id]')){const star=tile.querySelector('.favorite-btn');if(star)star.textContent=favorites.has(tile.dataset.photoId)?'♥':'♡';}
   } finally { loading=false; }
 }
 async function session(loginLanguage=null) {
