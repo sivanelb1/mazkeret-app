@@ -109,7 +109,7 @@ function renderGallery() {syncGalleryDensity();
   $('download-day').hidden = !selectedDay || !current().length;$('journal-day-open').hidden=mode!=='dates'||!selectedDay;
   const items = current(); syncSelection();renderMap(items); const grid=$('gallery'); grid.replaceChildren();$('plans-panel').hidden=mode!=='plans';grid.hidden=mode==='plans';if(mode==='plans'){loadPlans().catch(e=>{$('plans-list').textContent=e.message;});return;}
   if (!items.length) { grid.append(node('p',mode==='map'?t('תמונות עם מיקום: {0}',0):selectedDay?t("עדיין אין תמונות ביום הזה. אפשר להוסיף תמונות."):t("עוד לא העליתם זיכרונות לאלבום הזה."),'empty-note')); return; }
-  const dateGrouped=mode==='all'||mode==='dates';const groupKey=p=>mode==='all'?p.taken_on:mode==='people'?(p.people||[]).join(', '):mode==='places'?p.place:mode==='events'?p.event_name:mode==='dates'?p.taken_on:'';
+  const dateGrouped=mode==='dates';const groupKey=p=>mode==='people'?(p.people||[]).join(', '):mode==='places'?p.place:mode==='events'?p.event_name:mode==='dates'?p.taken_on:'';
   const ordered=dateGrouped?[...items].sort((a,b)=>String(b.taken_on||'').localeCompare(String(a.taken_on||''))||String(b.created_at||'').localeCompare(String(a.created_at||''))):['people','places','events'].includes(mode)?[...items].sort((a,b)=>(groupKey(a)||'').localeCompare(groupKey(b)||'')):items;
   let previous=null,photoIndex=0;
   for (const p of ordered) {
