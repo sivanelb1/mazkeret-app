@@ -52,10 +52,11 @@ const hasTaggedLocation=p=>Boolean(p.place?.trim())&&p.latitude!=null&&p.longitu
 const current = () => (globalFavorites?favoritePhotos:photos).filter(p => (mode!=='map'||hasTaggedLocation(p)) && (!selectedDay || p.taken_on === selectedDay) && (mode!=='favorites'||favorites.has(p.id)) && (mode!=='memories'||(p.taken_on?.slice(5)===dateKey(new Date()).slice(5)&&p.taken_on?.slice(0,4)!==String(new Date().getFullYear()))) && (!query||[p.file_name,p.place,p.event_name,p.taken_on,...(p.people||[])].join(' ').toLocaleLowerCase().includes(query)));
 
 function makeCover(album) {
-  const p = photos.find(p => p.id === album?.cover_photo_id && isPhoto(p) && (p.thumbUrl||p.url)) || photos.find(p => isPhoto(p) && (p.thumbUrl||p.url));
-  $('album-cover').style.backgroundImage = p ? `url(${JSON.stringify(p.thumbUrl||p.url)})` : '';
+  const url=coverUrl(album);
+  $('album-cover').style.backgroundImage = url ? `url(${JSON.stringify(url)})` : '';
 }
 const albumCoverCache=new Map();let coverRun=0;
+function coverUrl(a){if(!a)return '';const cached=albumCoverCache.get(user?.id+':'+a.id);const valid=cached&&cached.cover===a.cover_photo_id&&cached.until>Date.now();const local=photos.filter(p=>p.album_id===a.id&&isPhoto(p));const chosen=local.find(p=>p.id===a.cover_photo_id);if(chosen&&(chosen.thumbUrl||chosen.url))return chosen.thumbUrl||chosen.url;if(valid)return cached.url;if(a.cover_photo_id)return '';const p=local.find(p=>p.thumbUrl||p.url);return p?.thumbUrl||p?.url||'';}
 async function loadAlbumCovers(){
  const run=++coverRun,uid=user?.id;if(!uid)return;
  const snapshot=albums.slice();const valid=new Set(snapshot.map(a=>uid+':'+a.id));for(const k of albumCoverCache.keys())if(!valid.has(k))albumCoverCache.delete(k);
@@ -66,17 +67,14 @@ async function loadAlbumCovers(){
  if(!p||run!==coverRun||user?.id!==uid)return;
  const existing=photos.find(x=>x.id===p.id);let url=existing?.thumbUrl||existing?.url;
  if(!url){if(isR2(p)){url=p.thumbnail_path?await r2Url(p,'thumbnail').catch(()=>null):null;if(!url)url=await r2Url(p);}else{url=ok(await client.storage.from(BUCKET).createSignedUrl(p.thumbnail_path||p.storage_path,900)).signedUrl;}}
- if(run===coverRun&&user?.id===uid&&url){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url,until:Date.now()+240000});const tile=[...$('album-tiles').children].find(x=>x.dataset.albumId===a.id);if(tile)tile.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(url)+')';}
+ if(run===coverRun&&user?.id===uid&&url){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url,until:Date.now()+240000});const tile=[...$('album-tiles').children].find(x=>x.dataset.albumId===a.id);if(tile)tile.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(url)+')';if(currentAlbum?.id===a.id)makeCover(a);}
  }catch(e){console.debug(e);}}));if(run!==coverRun||user?.id!==uid)return;}
 }
 function renderTiles() {
   $('album-tiles').replaceChildren(...albums.map(a => {
     const btn = node('button', undefined, 'album-tile' + (a.id === currentAlbum?.id ? ' active' : ''));
     btn.dataset.albumId=a.id;const pic = node('div', undefined, 'tile-pic');const cached=albumCoverCache.get(user?.id+':'+a.id);if(cached&&cached.cover===a.cover_photo_id&&cached.until>Date.now())pic.style.backgroundImage='url('+JSON.stringify(cached.url)+')';
-    if (a.id === currentAlbum?.id) {
-      const p = photos.find(p => p.id === a.cover_photo_id && isPhoto(p) && (p.thumbUrl||p.url)) || photos.find(p => isPhoto(p) && (p.thumbUrl||p.url));
-      if (p) pic.style.backgroundImage = `url(${JSON.stringify(p.thumbUrl||p.url)})`;
-    }
+    const url=coverUrl(a);if(url)pic.style.backgroundImage=`url(${JSON.stringify(url)})`;
     btn.append(pic, node('strong', a.name), node('small', a.owner_id === user?.id ? t("האלבום שלי") : t("אלבום משותף")));
     btn.addEventListener('click', action(async () => { if(loading)return;globalFavorites=false;currentAlbum = a; selectedDay = null; selectedPhotos.clear();selecting=false; await refresh(); }));
     return btn;
@@ -157,10 +155,10 @@ async function refresh() {
     mapCache=null;render();loadAlbumCovers().catch(console.debug);
     const batchPhotos=photos.slice(),aid=currentAlbum?.id;
     const alive=()=>run===previewRun&&user?.id===uid&&currentAlbum?.id===aid;
-    const updatePreview=p=>{if(!alive())return;const url=p.thumbUrl||p.url;if(!url)return;previewCache.set(uid+':'+p.id,p);const tile=$('gallery').querySelector('[data-photo-id="'+p.id+'"]');const media=tile?.querySelector('img,video');if(media&&media.getAttribute('src')!==url){media.src=url;tile.classList.remove('photo-pending');}};
+    const updatePreview=p=>{if(!alive())return;const url=p.thumbUrl||p.url;if(!url)return;previewCache.set(uid+':'+p.id,p);const tile=$('gallery').querySelector('[data-photo-id="'+p.id+'"]');const media=tile?.querySelector('img,video');if(media&&media.getAttribute('src')!==url){media.src=url;tile.classList.remove('photo-pending');}if(p.id===currentAlbum?.cover_photo_id||(!currentAlbum?.cover_photo_id&&!$('album-cover').style.backgroundImage)){makeCover(currentAlbum);const cover=coverUrl(currentAlbum);const card=[...$('album-tiles').children].find(x=>x.dataset.albumId===aid);if(card&&cover)card.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(cover)+')';}};
     const pending=batchPhotos.filter(p=>!(p.previewUntil>Date.now()&&(p.thumbUrl||p.url)));
-    const priority=new Set(current().slice(0,24).map(p=>p.id));pending.sort((a,b)=>Number(priority.has(b.id))-Number(priority.has(a.id)));
-    const loadPreviews=async()=>{let cursor=0;const worker=async()=>{while(alive()&&cursor<pending.length){const p=pending[cursor++];try{const thumb=isPhoto(p)&&p.thumbnail_path;let url;if(isR2(p)){if(thumb)url=await r2Url(p,'thumbnail').catch(()=>null);if(url)p.thumbUrl=url;else p.url=await r2Url(p);}else{if(thumb){const res=await client.storage.from(BUCKET).createSignedUrl(p.thumbnail_path,900);url=res.data?.signedUrl;if(url)p.thumbUrl=url;}if(!url)p.url=ok(await client.storage.from(BUCKET).createSignedUrl(p.storage_path,900)).signedUrl;}if(!alive())return;if(p.thumbUrl||p.url){p.previewUntil=Date.now()+600000;updatePreview(p);}}catch(e){console.debug(e);}}};await Promise.all(Array.from({length:Math.min(8,pending.length)},worker));if(alive()){makeCover(currentAlbum);renderTiles();renderCalendar();if(mode==='map')renderMap(current());}};
+    const priority=new Set(current().slice(0,24).map(p=>p.id));const coverId=currentAlbum?.cover_photo_id;const rank=p=>p.id===coverId?2:priority.has(p.id)?1:0;pending.sort((a,b)=>rank(b)-rank(a));
+    const loadPreviews=async()=>{let cursor=0;const worker=async()=>{while(alive()&&cursor<pending.length){const p=pending[cursor++];try{const thumb=isPhoto(p)&&p.thumbnail_path;let url;if(isR2(p)){if(thumb)url=await r2Url(p,'thumbnail').catch(()=>null);if(url)p.thumbUrl=url;else p.url=await r2Url(p);}else{if(thumb){const res=await client.storage.from(BUCKET).createSignedUrl(p.thumbnail_path,900);url=res.data?.signedUrl;if(url)p.thumbUrl=url;}if(!url)p.url=ok(await client.storage.from(BUCKET).createSignedUrl(p.storage_path,900)).signedUrl;}if(!alive())return;if(p.thumbUrl||p.url){p.previewUntil=Date.now()+600000;updatePreview(p);}}catch(e){console.debug(e);}}};await Promise.all(Array.from({length:Math.min(8,pending.length)},worker));if(alive()){makeCover(currentAlbum);renderTiles();if(mode==='dates')renderCalendar();if(mode==='map')renderMap(current());}};
     loadPreviews().catch(console.debug);
     const fav=await favFlight; if(!fav.error)favorites=new Set(fav.data.map(x=>x.photo_id));if(globalFavorites){favoritePhotos=favoritePhotos.filter(p=>favorites.has(p.id)&&albums.some(a=>a.id===p.album_id));for(const p of favoritePhotos){if(isR2(p)){try{p.url=await r2Url(p);p.thumbUrl=p.thumbnail_path?await r2Url(p,'thumbnail').catch(()=>p.url):p.url;}catch{p.url='';p.thumbUrl='';}}else{const r=await client.storage.from(BUCKET).createSignedUrl(p.storage_path,900);p.url=r.data?.signedUrl||'';}}favoritePhotos=favoritePhotos.filter(p=>p.url);}
     if(globalFavorites)render();else for(const tile of $('gallery').querySelectorAll('[data-photo-id]')){const star=tile.querySelector('.favorite-btn');if(star)star.textContent=favorites.has(tile.dataset.photoId)?'♥':'♡';}
