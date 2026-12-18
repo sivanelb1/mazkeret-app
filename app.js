@@ -36,7 +36,7 @@ async function r2(action,p,kind='original',file=null){
  const headers={Authorization:'Bearer '+session.access_token,apikey:config.key};
  if(file){const form=new FormData();for(const [k,v] of Object.entries(body))form.append(k,v);form.append('file',file,p.file_name);body=form;}else{headers['Content-Type']='application/json';body=JSON.stringify(body);}
  const response=file&&transfer?await uploadRequest(config.url+'/functions/v1/mazkeret-storage',headers,body,file.size,kind):await fetch(config.url+'/functions/v1/mazkeret-storage',{method:'POST',headers,body});
- const data=await response.json();if(!response.ok){const e=Error(data.error==='quota exceeded'?t('מכסת האחסון מלאה'):t('פעולה נכשלה'));e.httpStatus=response.status;throw e;}return data;
+ const data=await response.json();if(!response.ok||data.error){const e=Error(data.error==='quota exceeded'?t('מכסת האחסון מלאה'):t('פעולה נכשלה'));e.httpStatus=response.status;throw e;}return data;
 }
 async function r2Url(p,kind='original'){return (await r2('read',p,kind)).url;}
 
@@ -231,7 +231,7 @@ async function uploadFiles(files){return withTransfer('מעלה זיכרונות
 async function uploadBatch(files){
   if(!currentAlbum || !files.length)return;
   const allowed=new Set(['image/jpeg','image/png','image/webp','image/gif','image/heic','image/heif','image/avif','video/mp4','video/quicktime']);
-  let uploaded=0,warning=0;
+  let uploaded=0,warning=0,failed=0;
   for(const f of files){
     if(transfer?.cancelled)break;
     const mime=mimeFor(f);
@@ -241,12 +241,12 @@ async function uploadBatch(files){
     status(t("מעלה {0}/{1}: {2}",uploaded+1,files.length,f.name));
     // Metadata must exist before the server can authorize an upload.
     p.thumbnail_path=small?path+'.thumb.jpg':null;
-    ok(await client.from('photos').insert(p));
-    let result;try{result=await r2('upload',p,'original',new File([f],f.name,{type:mime}));}catch(e){try{await client.rpc('mazkeret_delete_photo',{p:p.id});}catch{}await refresh();throw e;}
+    let result;try{ok(await client.from('photos').insert(p));}catch(e){failed++;console.warn('Photo metadata unavailable',e);break;}
+    try{result=await r2('upload',p,'original',new File([f],f.name,{type:mime}));}catch(e){failed++;try{ok(await client.rpc('mazkeret_delete_photo',{p:p.id}));}catch(cleanupError){console.warn('Upload cleanup requires verification',cleanupError);break;}if(transfer?.cancelled||navigator.onLine===false||e.httpStatus===413||e.httpStatus===401||e.httpStatus===403||e.httpStatus===409)break;continue;}
     warning=Math.max(warning,result.warning||0);uploaded++;if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}
-    if(small)try{const thumb=await r2('upload',p,'thumbnail',small);warning=Math.max(warning,thumb.warning||0);}catch(e){console.warn('Thumbnail unavailable');}
+    if(small&&!transfer?.cancelled)try{const thumb=await r2('upload',p,'thumbnail',small);warning=Math.max(warning,thumb.warning||0);}catch(e){console.warn('Thumbnail unavailable');}
   }
-  await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
+  await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(failed||transfer?.cancelled?' · '+t('הועלו {0} מתוך {1}',uploaded,files.length)+' · '+t(transfer?.cancelled?'הפעולה בוטלה.':'פעולה נכשלה'):'')+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
 }
 async function getBlob(p){let blob;if(!isR2(p)){blob=ok(await client.storage.from(BUCKET).download(p.storage_path));}else{const response=await fetch(await r2Url(p),{signal:transfer?.controller.signal});if(!response.ok)throw Error(t('פעולה נכשלה'));if(response.body&&transfer){const reader=response.body.getReader(),chunks=[];let n=0;while(true){const {done,value}=await reader.read();if(done)break;chunks.push(value);n+=value.length;updateTransfer(n);}blob=new Blob(chunks,{type:p.mime_type});}else blob=await response.blob();}if(transfer){transfer.done++;transfer.bytes+=blob.size;updateTransfer();}return blob;}
 
@@ -442,7 +442,7 @@ async function withTransfer(title,count,total,fn){if(transfer)throw Error(t('פ�
 function updateTransfer(part=0){if(!transfer)return;const n=transfer.bytes+part;$('transfer-progress').value=transfer.total?Math.min(100,n/transfer.total*100):0;$('transfer-count').textContent=transfer.done+' / '+transfer.count+' · '+(n/1e6).toFixed(2)+' / '+(transfer.total/1e6).toFixed(2)+' MB';}
 $('transfer-cancel').onclick=()=>{if(transfer){transfer.cancelled=true;transfer.controller.abort();$('transfer-cancel').disabled=true;$('transfer-detail').textContent=t('הפעולה בוטלה.');}};
 $('transfer-dialog').addEventListener('cancel',e=>e.preventDefault());
-function uploadRequest(url,headers,body,size,kind){return new Promise((resolve,reject)=>{const x=new XMLHttpRequest();x.open('POST',url);for(const [k,v] of Object.entries(headers))x.setRequestHeader(k,v);x.upload.onprogress=e=>{if(kind==='original'&&e.lengthComputable)updateTransfer(size*e.loaded/e.total);};x.onload=()=>resolve({ok:x.status>=200&&x.status<300,status:x.status,json:async()=>JSON.parse(x.responseText)});x.onerror=()=>reject(Error(t('פעולה נכשלה')));x.send(body);});}
+function uploadRequest(url,headers,body,size,kind){return new Promise((resolve,reject)=>{const x=new XMLHttpRequest();x.open('POST',url);x.timeout=300000;for(const [k,v] of Object.entries(headers))x.setRequestHeader(k,v);x.upload.onprogress=e=>{if(kind==='original'&&e.lengthComputable)updateTransfer(size*e.loaded/e.total);};x.onload=()=>resolve({ok:x.status>=200&&x.status<300,status:x.status,json:async()=>{try{return JSON.parse(x.responseText);}catch{return {error:'invalid response'};}}});x.onerror=x.ontimeout=x.onabort=()=>reject(Error(t('פעולה נכשלה')));x.send(body);});}
 let picker=null,pickerMarker=null;
 let placeSearchVersion=0,placeTimer,placeAbort;
 const placeCache=new Map();
