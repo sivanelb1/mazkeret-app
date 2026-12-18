@@ -75,7 +75,7 @@ function renderTiles() {
     const btn = node('button', undefined, 'album-tile' + (a.id === currentAlbum?.id ? ' active' : ''));
     btn.dataset.albumId=a.id;const pic = node('div', undefined, 'tile-pic');const cached=albumCoverCache.get(user?.id+':'+a.id);if(cached&&cached.cover===a.cover_photo_id&&cached.until>Date.now())pic.style.backgroundImage='url('+JSON.stringify(cached.url)+')';
     const url=coverUrl(a);if(url)pic.style.backgroundImage=`url(${JSON.stringify(url)})`;
-    btn.append(pic, node('strong', a.name), node('small', a.owner_id === user?.id ? t("האלבום שלי") : t("אלבום משותף")));
+    btn.type='button';btn.setAttribute('aria-pressed',String(a.id===currentAlbum?.id));const caption=node('div',undefined,'album-tile-caption');caption.append(node('strong',a.name),node('small',a.owner_id===user?.id?t("האלבום שלי"):t("אלבום משותף")));btn.append(pic,caption);
     btn.addEventListener('click', action(async () => { if(loading)return;globalFavorites=false;currentAlbum = a; selectedDay = null; selectedPhotos.clear();selecting=false; await refresh(); }));
     return btn;
   }));
