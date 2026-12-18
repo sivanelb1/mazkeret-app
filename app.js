@@ -111,7 +111,7 @@ function renderGallery() {syncGalleryDensity();
   if (!items.length) { grid.append(node('p',mode==='map'?t('תמונות עם מיקום: {0}',0):selectedDay?t("עדיין אין תמונות ביום הזה. אפשר להוסיף תמונות."):t("עוד לא העליתם זיכרונות לאלבום הזה."),'empty-note')); return; }
   const dateGrouped=mode==='dates';const groupKey=p=>mode==='people'?(p.people||[]).join(', '):mode==='places'?p.place:mode==='events'?p.event_name:mode==='dates'?p.taken_on:'';
   const ordered=dateGrouped?[...items].sort((a,b)=>String(b.taken_on||'').localeCompare(String(a.taken_on||''))||String(b.created_at||'').localeCompare(String(a.created_at||''))):['people','places','events'].includes(mode)?[...items].sort((a,b)=>(groupKey(a)||'').localeCompare(groupKey(b)||'')):items;
-  grid.classList.toggle('memory-mosaic',mode==='all'&&!selecting&&galleryDensity===2);let previous=null,photoIndex=0;
+  grid.classList.toggle('memory-mosaic',mode==='all'&&!selecting);let previous=null,photoIndex=0;
   for (const p of ordered) {
     const group=groupKey(p)||t('ללא סיווג'); if((dateGrouped||['people','places','events'].includes(mode))&&group!==previous){const heading=node('h3',dateGrouped&&/^\d{4}-\d{2}-\d{2}$/.test(group)?labelDay(group):group,'group-heading');grid.append(heading);previous=group;}
     const tile=node('div',undefined,'photo');tile.dataset.photoId=p.id;tile.id='gallery-photo-'+p.id;
@@ -122,7 +122,7 @@ function renderGallery() {syncGalleryDensity();
     const button=node('button','↓','download-btn'); button.type='button'; button.setAttribute('aria-label',t("הורדת ")+p.file_name);
     button.addEventListener('click',action(()=>downloadOne(p)));
     const star=node('button',favorites.has(p.id)?'♥':'♡','favorite-btn');star.setAttribute('aria-label',t('מועדפים'));star.classList.toggle('is-favorite',favorites.has(p.id));star.onclick=action(async()=>{if(favorites.has(p.id)){ok(await client.from('photo_favorites').delete().eq('user_id',user.id).eq('photo_id',p.id));favorites.delete(p.id);}else{ok(await client.from('photo_favorites').insert({user_id:user.id,photo_id:p.id}));favorites.add(p.id);}if(mode==='favorites')renderGallery();else{star.textContent=favorites.has(p.id)?'♥':'♡';star.classList.toggle('is-favorite',favorites.has(p.id));}});
-    tile.append(view,button,star);if(mode==='all'&&!selecting&&galleryDensity===2)tile.style.setProperty('--memory-ratio', ['4/5','1/1','5/4','3/4'][((photoIndex-1)%4)]); grid.append(tile);
+    tile.append(view,button,star);if(mode==='all'&&!selecting)tile.style.setProperty('--memory-ratio', ['4/5','1/1','5/4','3/4'][((photoIndex-1)%4)]); grid.append(tile);
   }
 }
 function render() {
