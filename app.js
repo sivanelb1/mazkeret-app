@@ -231,22 +231,29 @@ async function uploadFiles(files){return withTransfer('מעלה זיכרונות
 async function uploadBatch(files){
   if(!currentAlbum || !files.length)return;
   const allowed=new Set(['image/jpeg','image/png','image/webp','image/gif','image/heic','image/heif','image/avif','video/mp4','video/quicktime']);
-  let uploaded=0,warning=0,failed=0;
+  let uploaded=0,warning=0,failed=0,duplicates=0;
+  const albumId=currentAlbum.id,uid=user.id;
+  const candidates=new Set();const signature=(name,size,mime)=>JSON.stringify([name,size,mime]);
+  for(let offset=0;;offset+=500){const rows=ok(await client.from('photos').select('file_name,file_size,mime_type').eq('album_id',albumId).order('id').range(offset,offset+499));for(const p of rows)candidates.add(signature(p.file_name,p.file_size,p.mime_type));if(rows.length<500)break;if(transfer?.cancelled||user?.id!==uid)return;}
+  const duplicateLabel=(he,en)=>language==='he'?he:en;
   for(const f of files){
     if(transfer?.cancelled)break;
     const mime=mimeFor(f);
     if(!allowed.has(mime)||f.size>50000000||!f.size){status(t("דילגתי על {0}: פורמט לא נתמך או מעל 50MB",f.name));continue;}
-    const id=crypto.randomUUID(),path=`${currentAlbum.id}/${user.id}/${id}.r2`;const [taken_on,small]=await Promise.all([selectedDay||inferredDate(f),thumbnail(f)]);if(transfer?.cancelled)break;
+    if(user?.id!==uid||currentAlbum?.id!==albumId)break;
+    const sig=signature(f.name,f.size,mime);
+    if(candidates.has(sig)&&!confirm(duplicateLabel('ייתכן שהקובץ כבר נמצא באלבום: ','This file may already be in the album: ')+f.name+'\n'+duplicateLabel('להעלות בכל זאת?','Upload anyway?'))){duplicates++;if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}continue;}
+    const id=crypto.randomUUID(),path=`${albumId}/${uid}/${id}.r2`;const [taken_on,small]=await Promise.all([selectedDay||inferredDate(f),thumbnail(f)]);if(transfer?.cancelled)break;
     const p={id,album_id:currentAlbum.id,uploader_id:user.id,storage_path:path,file_name:f.name,mime_type:mime,file_size:f.size,taken_on};
     status(t("מעלה {0}/{1}: {2}",uploaded+1,files.length,f.name));
     // Metadata must exist before the server can authorize an upload.
     p.thumbnail_path=small?path+'.thumb.jpg':null;
     let result;try{ok(await client.from('photos').insert(p));}catch(e){failed++;console.warn('Photo metadata unavailable',e);break;}
     try{result=await r2('upload',p,'original',new File([f],f.name,{type:mime}));}catch(e){failed++;try{ok(await client.rpc('mazkeret_delete_photo',{p:p.id}));}catch(cleanupError){console.warn('Upload cleanup requires verification',cleanupError);break;}if(transfer?.cancelled||navigator.onLine===false||e.httpStatus===413||e.httpStatus===401||e.httpStatus===403||e.httpStatus===409)break;continue;}
-    warning=Math.max(warning,result.warning||0);uploaded++;if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}
+    warning=Math.max(warning,result.warning||0);uploaded++;candidates.add(sig);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}
     if(small&&!transfer?.cancelled)try{const thumb=await r2('upload',p,'thumbnail',small);warning=Math.max(warning,thumb.warning||0);}catch(e){console.warn('Thumbnail unavailable');}
   }
-  await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(failed||transfer?.cancelled?' · '+t('הועלו {0} מתוך {1}',uploaded,files.length)+' · '+t(transfer?.cancelled?'הפעולה בוטלה.':'פעולה נכשלה'):'')+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
+  await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(duplicates?' · '+duplicateLabel('כפילויות שדולגו: ','Possible duplicates skipped: ')+duplicates:'')+(failed||transfer?.cancelled?' · '+t('הועלו {0} מתוך {1}',uploaded,files.length)+' · '+t(transfer?.cancelled?'הפעולה בוטלה.':'פעולה נכשלה'):'')+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
 }
 async function getBlob(p){let blob;if(!isR2(p)){blob=ok(await client.storage.from(BUCKET).download(p.storage_path));}else{const response=await fetch(await r2Url(p),{signal:transfer?.controller.signal});if(!response.ok)throw Error(t('פעולה נכשלה'));if(response.body&&transfer){const reader=response.body.getReader(),chunks=[];let n=0;while(true){const {done,value}=await reader.read();if(done)break;chunks.push(value);n+=value.length;updateTransfer(n);}blob=new Blob(chunks,{type:p.mime_type});}else blob=await response.blob();}if(transfer){transfer.done++;transfer.bytes+=blob.size;updateTransfer();}return blob;}
 
