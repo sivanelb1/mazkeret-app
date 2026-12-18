@@ -65,7 +65,7 @@ async function loadAlbumCovers(){
  let p=a.cover_photo_id?ok(await client.from('photos').select('id,album_id,storage_path,thumbnail_path,mime_type').eq('album_id',a.id).eq('id',a.cover_photo_id).maybeSingle()):null;
  if(!p||!isPhoto(p))p=ok(await client.from('photos').select('id,album_id,storage_path,thumbnail_path,mime_type').eq('album_id',a.id).like('mime_type','image/%').order('taken_on',{ascending:false}).limit(1).maybeSingle());
  if(!p||run!==coverRun||user?.id!==uid)return;
- const existing=photos.find(x=>x.id===p.id);let url=existing?.thumbUrl||existing?.url;
+ const existing=photos.find(x=>x.id===p.id)||previewCache.get(uid+':'+p.id);let url=existing?.previewUntil>Date.now()?(existing.thumbUrl||existing.url):null;
  if(!url){if(isR2(p)){url=p.thumbnail_path?await r2Url(p,'thumbnail').catch(()=>null):null;if(!url)url=await r2Url(p);}else{url=ok(await client.storage.from(BUCKET).createSignedUrl(p.thumbnail_path||p.storage_path,900)).signedUrl;}}
  if(run===coverRun&&user?.id===uid&&url){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url,until:Date.now()+240000});const tile=[...$('album-tiles').children].find(x=>x.dataset.albumId===a.id);if(tile)tile.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(url)+')';if(currentAlbum?.id===a.id)makeCover(a);}
  }catch(e){console.debug(e);}}));if(run!==coverRun||user?.id!==uid)return;}
@@ -109,7 +109,7 @@ function renderGallery() {
   let previous=null,photoIndex=0;
   for (const p of ordered) {
     const group=groupKey(p)||t('ללא סיווג'); if(['people','places','events','dates'].includes(mode)&&group!==previous){grid.append(node('h3',group,'group-heading'));previous=group;}
-    const tile=node('div',undefined,'photo');tile.dataset.photoId=p.id;
+    const tile=node('div',undefined,'photo');tile.dataset.photoId=p.id;tile.id='gallery-photo-'+p.id;
     const view=node(p.mime_type.startsWith('video/')?'video':'img');
     const preview=isPhoto(p)?p.thumbUrl||p.url:p.url;if(preview)view.src=preview;else tile.classList.add('photo-pending');view.loading=photoIndex++<12?'eager':'lazy';view.decoding='async';view.addEventListener('error',async()=>{if(view.dataset.retried||!user||!view.isConnected)return;view.dataset.retried='1';try{const kind=isPhoto(p)&&p.thumbnail_path?'thumbnail':'original';const path=kind==='thumbnail'?p.thumbnail_path:p.storage_path;const url=isR2(p)?await r2Url(p,kind):ok(await client.storage.from(BUCKET).createSignedUrl(path,3600)).signedUrl;if(!view.isConnected)return;if(kind==='thumbnail')p.thumbUrl=url;else p.url=url;view.src=url;tile.classList.remove('photo-pending');}catch(e){console.debug(e);}});view.setAttribute('aria-label',p.file_name);
     if(view.tagName==='VIDEO'){view.muted=true;view.playsInline=true;view.preload='none';tile.append(node('span','▶','video-marker'));}
@@ -155,7 +155,7 @@ async function refresh() {
     mapCache=null;render();loadAlbumCovers().catch(console.debug);
     const batchPhotos=photos.slice(),aid=currentAlbum?.id;
     const alive=()=>run===previewRun&&user?.id===uid&&currentAlbum?.id===aid;
-    const updatePreview=p=>{if(!alive())return;const url=p.thumbUrl||p.url;if(!url)return;previewCache.set(uid+':'+p.id,p);const tile=$('gallery').querySelector('[data-photo-id="'+p.id+'"]');const media=tile?.querySelector('img,video');if(media&&media.getAttribute('src')!==url){media.src=url;tile.classList.remove('photo-pending');}if(p.id===currentAlbum?.cover_photo_id||(!currentAlbum?.cover_photo_id&&!$('album-cover').style.backgroundImage)){makeCover(currentAlbum);const cover=coverUrl(currentAlbum);const card=[...$('album-tiles').children].find(x=>x.dataset.albumId===aid);if(card&&cover)card.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(cover)+')';}};
+    const updatePreview=p=>{if(!alive())return;const url=p.thumbUrl||p.url;if(!url)return;previewCache.set(uid+':'+p.id,p);const tile=document.getElementById('gallery-photo-'+p.id);const media=tile?.querySelector('img,video');if(media&&media.getAttribute('src')!==url){media.src=url;tile.classList.remove('photo-pending');}if(p.id===currentAlbum?.cover_photo_id||(!currentAlbum?.cover_photo_id&&!$('album-cover').style.backgroundImage)){makeCover(currentAlbum);const cover=coverUrl(currentAlbum);const card=[...$('album-tiles').children].find(x=>x.dataset.albumId===aid);if(card&&cover)card.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(cover)+')';}};
     const pending=batchPhotos.filter(p=>!(p.previewUntil>Date.now()&&(p.thumbUrl||p.url)));
     const priority=new Set(current().slice(0,24).map(p=>p.id));const coverId=currentAlbum?.cover_photo_id;const rank=p=>p.id===coverId?2:priority.has(p.id)?1:0;pending.sort((a,b)=>rank(b)-rank(a));
     const loadPreviews=async()=>{let cursor=0;const worker=async()=>{while(alive()&&cursor<pending.length){const p=pending[cursor++];try{const thumb=isPhoto(p)&&p.thumbnail_path;let url;if(isR2(p)){if(thumb)url=await r2Url(p,'thumbnail').catch(()=>null);if(url)p.thumbUrl=url;else p.url=await r2Url(p);}else{if(thumb){const res=await client.storage.from(BUCKET).createSignedUrl(p.thumbnail_path,900);url=res.data?.signedUrl;if(url)p.thumbUrl=url;}if(!url)p.url=ok(await client.storage.from(BUCKET).createSignedUrl(p.storage_path,900)).signedUrl;}if(!alive())return;if(p.thumbUrl||p.url){p.previewUntil=Date.now()+600000;updatePreview(p);}}catch(e){console.debug(e);}}};await Promise.all(Array.from({length:Math.min(8,pending.length)},worker));if(alive()){makeCover(currentAlbum);renderTiles();if(mode==='dates')renderCalendar();if(mode==='map')renderMap(current());}};
@@ -236,10 +236,9 @@ async function uploadBatch(files){
     if(transfer?.cancelled)break;
     const mime=mimeFor(f);
     if(!allowed.has(mime)||f.size>50000000||!f.size){status(t("דילגתי על {0}: פורמט לא נתמך או מעל 50MB",f.name));continue;}
-    const id=crypto.randomUUID(),path=`${currentAlbum.id}/${user.id}/${id}.r2`,taken_on=selectedDay||await inferredDate(f);
+    const id=crypto.randomUUID(),path=`${currentAlbum.id}/${user.id}/${id}.r2`;const [taken_on,small]=await Promise.all([selectedDay||inferredDate(f),thumbnail(f)]);if(transfer?.cancelled)break;
     const p={id,album_id:currentAlbum.id,uploader_id:user.id,storage_path:path,file_name:f.name,mime_type:mime,file_size:f.size,taken_on};
     status(t("מעלה {0}/{1}: {2}",uploaded+1,files.length,f.name));
-    const small=await thumbnail(f);
     // Metadata must exist before the server can authorize an upload.
     p.thumbnail_path=small?path+'.thumb.jpg':null;
     ok(await client.from('photos').insert(p));
