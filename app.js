@@ -26,6 +26,8 @@ const config = window.MAZKERET_CONFIG || {};
 let client = null, user = null, albums = [], currentAlbum = null, photos = [], selectedDay = null, viewing = null;
 let month = new Date(new Date().getFullYear(), new Date().getMonth(), 1), loading = false;
 const BUCKET = 'mazkeret-private';
+const libraryFlights=new Map();const optionalLibraries={JSZip:'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',exifr:'https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js',qrcode:'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js',jsQR:'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js'};
+function loadLibrary(name){if(window[name])return Promise.resolve(window[name]);if(!libraryFlights.has(name)){const flight=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=optionalLibraries[name];script.onload=()=>window[name]?resolve(window[name]):reject(Error(name+' unavailable'));script.onerror=()=>{script.remove();reject(Error(name+' unavailable'));};document.head.append(script);}).catch(e=>{libraryFlights.delete(name);throw e;});libraryFlights.set(name,flight);}return libraryFlights.get(name);}
 const isR2=p=>p.storage_path?.endsWith('.r2');
 async function r2(action,p,kind='original',file=null){
  const session=ok(await client.auth.getSession()).session;
@@ -126,7 +128,7 @@ function render() {
   $('album-name').textContent = currentAlbum.name;
   $('album-meta').textContent = t("{0} זיכרונות · {1} משתפים",photos.length,new Set(photos.map(p=>p.uploader_id)).size);
   $('regenerate').hidden = user?.id !== currentAlbum.owner_id; $('members-open').hidden=false;
-  makeCover(currentAlbum); renderCalendar(); renderGallery();
+  makeCover(currentAlbum); if(mode==='dates')renderCalendar(); renderGallery();
 }
 let checkingAlbum=false;
 const metadataKey=rows=>JSON.stringify(rows.map(({url,thumbUrl,previewUntil,...p})=>p));
@@ -134,9 +136,7 @@ async function checkAlbumChanges(){
  if(checkingAlbum||loading||!user)return;checkingAlbum=true;
  const uid=user.id,aid=currentAlbum?.id;
  try{
- const nextAlbums=ok(await client.from('albums').select('*').order('created_at',{ascending:false}));
- const nextPhotos=aid?ok(await client.from('photos').select('*').eq('album_id',aid).order('taken_on',{ascending:false}).order('created_at',{ascending:false})):[];
- const f=ok(await client.from('photo_favorites').select('photo_id').eq('user_id',uid));
+ const [ar,pr,fr]=await Promise.all([client.from('albums').select('*').order('created_at',{ascending:false}),aid?client.from('photos').select('*').eq('album_id',aid).order('taken_on',{ascending:false}).order('created_at',{ascending:false}):{data:[]},client.from('photo_favorites').select('photo_id').eq('user_id',uid)]);const nextAlbums=ok(ar),nextPhotos=ok(pr),f=ok(fr);
  if(user?.id!==uid||currentAlbum?.id!==aid||loading||transfer||!$('viewer').hidden)return;
  if(metadataKey(nextAlbums)!==metadataKey(albums)||metadataKey(nextPhotos)!==metadataKey(photos)||f.length!==favorites.size||f.some(x=>!favorites.has(x.photo_id)))await refresh();
  }finally{checkingAlbum=false;}
@@ -207,7 +207,7 @@ async function shareAlbum(rotate=false) {
   else prompt(t("העתיקו את הקישור הזה"),u.toString());
 }
 async function inferredDate(file){
-  if(file.type.startsWith('image/') && window.exifr){
+  if(file.type.startsWith('image/')){await loadLibrary('exifr').catch(console.debug);
     try{const md=await window.exifr.parse(file,{pick:['DateTimeOriginal','CreateDate'],tiff:true,exif:true});
       const d=md?.DateTimeOriginal||md?.CreateDate;
       if(d instanceof Date && !Number.isNaN(d.getTime()))return dateKey(d);
@@ -271,7 +271,7 @@ async function downloadBatch(list){
   if(!list.length){status(t("אין תמונות להורדה."));return;}
   const size=list.reduce((n,p)=>n+p.file_size,0);
   if(size>250*1024*1024){status(t("האלבום גדול מ־250MB. כרגע כדאי להוריד אותו בחלקים לפי ימים."));return;}
-  if(typeof JSZip==='undefined')throw Error(t("ספריית ההורדה אינה זמינה."));
+  await loadLibrary('JSZip').catch(()=>{throw Error(t("ספריית ההורדה אינה זמינה."));});
   const zip=new JSZip();
   for(let i=0;i<list.length;i++){
     if(transfer?.cancelled)throw Error(t('הפעולה בוטלה.'));const p=list[i];status(t("מכין חבילה: {0}/{1}",i+1,list.length));
@@ -540,7 +540,7 @@ async function loadFriends(){const uid=user.id;const rows=ok(await client.from('
 async function openFriends(){if($('profile-dialog').open)$('profile-dialog').close();$('friend-result').replaceChildren();$('friend-list').replaceChildren();$('friend-qr-panel').hidden=true;$('friend-qr-image').replaceChildren();$('friend-link').value='';$('friend-search').value='';$('friends-dialog').showModal();await Promise.all([loadFriends(),loadAlbumInvites(),loadBlocks()]);}$('friends-open').onclick=action(openFriends);
 $('friends-close').onclick=()=>$('friends-dialog').close();
 async function ownFriendLink(){const uid=user.id;const row=ok(await client.from('mazkeret_handles').select('username').eq('user_id',uid).maybeSingle());if(user?.id!==uid||!row)throw Error(t('יש לבחור שם משתמש תחילה'));const url=new URL('https://sivanelb1.github.io/mazkeret-app/');url.searchParams.set('friend',row.username);return url.href;}
-$('friend-qr').onclick=action(async()=>{const url=await ownFriendLink();$('friend-link').value=url;const qr=window.qrcode(0,'M');qr.addData(url);qr.make();$('friend-qr-image').innerHTML=qr.createSvgTag(5,20);$('friend-qr-panel').hidden=false;});
+$('friend-qr').onclick=action(async()=>{const url=await ownFriendLink();$('friend-link').value=url;await loadLibrary('qrcode');const qr=window.qrcode(0,'M');qr.addData(url);qr.make();$('friend-qr-image').innerHTML=qr.createSvgTag(5,20);$('friend-qr-panel').hidden=false;});
 $('friend-whatsapp').onclick=action(async()=>{const url=await ownFriendLink();location.href='https://wa.me/?text='+encodeURIComponent(t('הוסיפו אותי במזכרת')+' '+url);});
 async function openFriendLink(){const url=new URL(location.href);const name=url.searchParams.get('friend');if(!name||!/^[a-z0-9_]{3,24}$/.test(name)||!user)return;if($('push-settings').open||$('profile-dialog').open)return;url.searchParams.delete('friend');history.replaceState(null,'',url.href);await openFriends();$('friend-search').value=name;$('friend-find').click();}
 $('friend-find').onclick=action(async()=>{const raw=$('friend-search').value.trim();const username=normalizeHandle(raw);let target;if(raw.includes('@')&&!raw.startsWith('@')){target=ok(await client.rpc('mazkeret_find_email',{address:raw}))[0];}else{if(!/^[a-z0-9_]{3,24}$/.test(username))return;target=ok(await client.from('mazkeret_handles').select('user_id,username').eq('username',username).maybeSingle());}const list=$('friend-result');list.replaceChildren();if(!target||target.user_id===user.id){list.textContent=t('לא נמצא חבר');return;}list.append(node('p',target.username));const b=node('button',t('שליחת בקשת חברות'));b.onclick=action(async()=>{const own=ok(await client.from('mazkeret_handles').select('user_id').eq('user_id',user.id).maybeSingle());if(!own)throw Error(t('יש לבחור שם משתמש תחילה'));const result=await client.from('mazkeret_friendships').insert({recipient:target.user_id});if(result.error?.code==='23505')throw Error(t('כבר קיימת בקשת חברות'));ok(result);list.replaceChildren();await loadFriends();});list.append(b);const block=node('button',t('חסימה'));block.onclick=action(async()=>{if(!confirm(t('לחסום משתמש זה?')))return;ok(await client.from('mazkeret_blocks').insert({blocked:target.user_id}));list.replaceChildren();await loadFriends();await loadAlbumInvites();await loadBlocks();});list.append(block);});
@@ -575,7 +575,7 @@ $('viewer-content').addEventListener('touchmove',e=>{if(!pinch||e.touches.length
 $('viewer-content').addEventListener('touchend',()=>{pinch=null;},{passive:true});
 
 
-function switchAppView(m){globalFavorites=false;mode=m;$('view-mode').value=m==='plans'?'events':m;selectedDay=null;selectedPhotos.clear();selecting=false;renderGallery();document.querySelector('.app-scroll').scrollTop=0;}
+function switchAppView(m){globalFavorites=false;mode=m;$('view-mode').value=m==='plans'?'events':m;selectedDay=null;selectedPhotos.clear();selecting=false;if(m==='dates')renderCalendar();renderGallery();document.querySelector('.app-scroll').scrollTop=0;}
 for(const [id,m] of [['tab-feed','all'],['tab-map','map'],['tab-calendar','dates'],['tab-plans','plans'],['nav-home','all']])$(id).onclick=()=>switchAppView(m);
 $('nav-add').onclick=()=>currentAlbum?$('upload').click():$('new-album').click();$('app-new').onclick=()=>$('new-album').click();$('nav-profile').onclick=()=> $('profile-open').click();$('nav-favorites').onclick=()=>$('global-favorites').click();$('nav-albums').onclick=()=>{switchAppView('all');document.querySelector('.app-scroll').scrollTop=0;$('album-tiles').scrollIntoView({block:'nearest'});};
 async function pushCall(body){return ok(await client.functions.invoke('mazkeret-push',{body}));}
@@ -595,5 +595,5 @@ $('friend-scan').onclick=()=>{stopFriendScan();$('scan-consent').hidden=false;$(
 $('friend-scan-close').onclick=()=>$('friend-scan-dialog').close();
 $('friend-scan-dialog').addEventListener('close',stopFriendScan);
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&$('friend-scan-dialog').open)$('friend-scan-dialog').close();});
-$('scan-allow').onclick=async()=>{const run=++scanRun,uid=user?.id;$('scan-allow').disabled=true;try{if(!navigator.mediaDevices?.getUserMedia||!window.jsQR)throw Error('unsupported');const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});if(run!==scanRun||!$('friend-scan-dialog').open||user?.id!==uid){stream.getTracks().forEach(t=>t.stop());return;}scanStream=stream;const video=$('scan-video');video.srcObject=stream;await video.play();if(run!==scanRun)return;$('scan-consent').hidden=true;$('scan-preview').hidden=false;$('scan-status').textContent=t('מקמו את קוד ה-QR בתוך המסגרת');const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});const tick=()=>{if(run!==scanRun||user?.id!==uid){stopFriendScan();return;}if(video.readyState>=2&&video.videoWidth){const scale=Math.min(1,640/video.videoWidth);canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);ctx.drawImage(video,0,0,canvas.width,canvas.height);const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);const code=window.jsQR(pixels.data,pixels.width,pixels.height,{inversionAttempts:'dontInvert'});if(code){try{const url=new URL(code.data),name=url.searchParams.get('friend');if(url.origin==='https://sivanelb1.github.io'&&url.pathname==='/mazkeret-app/'&&/^[a-z0-9_]{3,24}$/.test(name||'')){stopFriendScan();$('friend-scan-dialog').close();$('friend-search').value=name;$('friend-find').click();return;}}catch{}$('scan-status').textContent=t('זה אינו קוד חבר של מזכרת');}}scanTimer=setTimeout(tick,180);};tick();}catch(e){if(run===scanRun){stopFriendScan();$('scan-status').textContent=t('לא ניתן לפתוח מצלמה. בדקו את הרשאות המכשיר');}}finally{$('scan-allow').disabled=false;}};
+$('scan-allow').onclick=async()=>{const run=++scanRun,uid=user?.id;$('scan-allow').disabled=true;try{await loadLibrary('jsQR');if(run!==scanRun||!$('friend-scan-dialog').open)return;if(!navigator.mediaDevices?.getUserMedia||!window.jsQR)throw Error('unsupported');const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});if(run!==scanRun||!$('friend-scan-dialog').open||user?.id!==uid){stream.getTracks().forEach(t=>t.stop());return;}scanStream=stream;const video=$('scan-video');video.srcObject=stream;await video.play();if(run!==scanRun)return;$('scan-consent').hidden=true;$('scan-preview').hidden=false;$('scan-status').textContent=t('מקמו את קוד ה-QR בתוך המסגרת');const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});const tick=()=>{if(run!==scanRun||user?.id!==uid){stopFriendScan();return;}if(video.readyState>=2&&video.videoWidth){const scale=Math.min(1,640/video.videoWidth);canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);ctx.drawImage(video,0,0,canvas.width,canvas.height);const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);const code=window.jsQR(pixels.data,pixels.width,pixels.height,{inversionAttempts:'dontInvert'});if(code){try{const url=new URL(code.data),name=url.searchParams.get('friend');if(url.origin==='https://sivanelb1.github.io'&&url.pathname==='/mazkeret-app/'&&/^[a-z0-9_]{3,24}$/.test(name||'')){stopFriendScan();$('friend-scan-dialog').close();$('friend-search').value=name;$('friend-find').click();return;}}catch{}$('scan-status').textContent=t('זה אינו קוד חבר של מזכרת');}}scanTimer=setTimeout(tick,180);};tick();}catch(e){if(run===scanRun){stopFriendScan();$('scan-status').textContent=t('לא ניתן לפתוח מצלמה. בדקו את הרשאות המכשיר');}}finally{$('scan-allow').disabled=false;}};
 })();
