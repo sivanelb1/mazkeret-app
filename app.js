@@ -186,10 +186,10 @@ async function session(loginLanguage=null) {
   if(user?.id!==result.data.user?.id)resetNotifications();user = result.data.user;
   $('login-panel').hidden = !!user; $('workspace').hidden=!user;document.body.classList.toggle('signed-in',!!user);const identity=$('identity');if(user)$('profile-settings').append(identity);else document.querySelector('.site-head').append(identity);
   $('logout').hidden=!user; $('user-email').textContent=user?.email||'';
-  document.body.classList.remove('auth-checking');
+  document.body.classList.remove('auth-checking');window.mazkeretTour=null;
   if(!user) return;
   await consumeAlbumLink();
-  const pref=await client.from('mazkeret_preferences').select('*').eq('user_id',user.id).maybeSingle();ok(pref);const firstProfile=!pref.data?.profile_intro_seen;
+  const pref=await client.from('mazkeret_preferences').select('*').eq('user_id',user.id).maybeSingle();ok(pref);const firstProfile=!pref.data?.profile_intro_seen;const tourUid=user.id;window.mazkeretTour={uid:tourUid,pending:!pref.data?.tour_seen,claim:async()=>{if(user?.id!==tourUid)return false;const result=await client.from('mazkeret_preferences').upsert({user_id:tourUid,tour_seen:true});ok(result);return user?.id===tourUid;}};
   avatarData=pref.data?.avatar_data||null;renderAvatar();if(pref.data){defaultMode=pref.data.view_mode||'all';mode=defaultMode; $('view-mode').value=mode; language=loginLanguage|| (locales[pref.data.language]?pref.data.language:language);}
   if(loginLanguage){language=loginLanguage;await savePreference();}try{localStorage.setItem('mazkeret-language',language)}catch{}applyLanguage();
   await refresh();loadNotifications().catch(console.debug);setTimeout(()=>openFriendLink().catch(console.warn),500);if(!localStorage.getItem('mazkeret-push-choice:'+user.id)){openPushSettings(true);}else if(localStorage.getItem('mazkeret-push-choice:'+user.id)==='yes'){restorePush(user.id).catch(console.warn);}if(firstProfile&&user){await loadOwnHandle();$('default-view').value=defaultMode;profileIntroUser=user.id;$('profile-intro').hidden=false;if(!$('profile-dialog').open&&!$('push-settings').open)$('profile-dialog').showModal();}
