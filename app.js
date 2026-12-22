@@ -62,8 +62,10 @@ function makeCover(album) {
   $('album-cover').style.backgroundImage = url ? `url(${JSON.stringify(url)})` : '';
 }
 const albumCoverCache=new Map();let coverRun=0;
-function coverUrl(a){if(!a)return '';const cached=albumCoverCache.get(user?.id+':'+a.id);const valid=cached&&cached.cover===a.cover_photo_id&&cached.until>Date.now();const local=photos.filter(p=>p.album_id===a.id&&isPhoto(p));const chosen=local.find(p=>p.id===a.cover_photo_id);if(chosen&&chosen.previewUntil>Date.now()&&(chosen.thumbUrl||chosen.url))return chosen.thumbUrl||chosen.url;if(valid)return cached.url;if(a.cover_photo_id)return '';const p=local.find(p=>p.previewUntil>Date.now()&&(p.thumbUrl||p.url));return p?.thumbUrl||p?.url||'';}
-async function loadAlbumCovers(){
+function coverUrl(a){if(!a)return '';const cached=albumCoverCache.get(user?.id+':'+a.id);const valid=cached&&cached.cover===a.cover_photo_id&&cached.until>Date.now();if(valid&&cached.url)return cached.url;const local=photos.filter(p=>p.album_id===a.id&&isPhoto(p));const chosen=local.find(p=>p.id===a.cover_photo_id);if(chosen&&chosen.previewUntil>Date.now()&&(chosen.thumbUrl||chosen.url))return chosen.thumbUrl||chosen.url;if(valid)return cached.url;if(a.cover_photo_id)return '';const p=local.find(p=>p.previewUntil>Date.now()&&(p.thumbUrl||p.url));return p?.thumbUrl||p?.url||'';}
+let coverFlight=null;
+function loadAlbumCovers(){const uid=user?.id;if(!uid)return Promise.resolve();const key=JSON.stringify([uid,albums.map(a=>[a.id,a.cover_photo_id])]);if(coverFlight?.key===key)return coverFlight.promise;const entry={key,promise:null};entry.promise=fetchAlbumCovers().finally(()=>{if(coverFlight===entry)coverFlight=null;});coverFlight=entry;return entry.promise;}
+async function fetchAlbumCovers(){
  const run=++coverRun,uid=user?.id;if(!uid)return;
  const snapshot=albums.slice();const valid=new Set(snapshot.map(a=>uid+':'+a.id));for(const k of albumCoverCache.keys())if(!valid.has(k))albumCoverCache.delete(k);
  const pending=snapshot.filter(a=>{const c=albumCoverCache.get(uid+':'+a.id);return !c||c.cover!==a.cover_photo_id||c.until<Date.now();}).sort((a,b)=>Number(b.id===currentAlbum?.id)-Number(a.id===currentAlbum?.id));const explicit=new Map();const ids=[...new Set(pending.map(a=>a.cover_photo_id).filter(Boolean))];for(let j=0;j<ids.length;j+=100){const result=await client.from('photos').select('id,album_id,storage_path,thumbnail_path,mime_type').in('id',ids.slice(j,j+100));if(run!==coverRun||user?.id!==uid)return;if(!result.error)for(const p of result.data)explicit.set(p.id,p);}
@@ -71,9 +73,9 @@ async function loadAlbumCovers(){
  let p=a.cover_photo_id?(photos.find(x=>x.id===a.cover_photo_id&&x.album_id===a.id)||explicit.get(a.cover_photo_id)):photos.find(x=>x.album_id===a.id&&isPhoto(x));if(p?.album_id!==a.id)p=null;
  if(!p||!isPhoto(p))p=ok(await client.from('photos').select('id,album_id,storage_path,thumbnail_path,mime_type').eq('album_id',a.id).like('mime_type','image/%').order('taken_on',{ascending:false}).limit(1).maybeSingle());
  if(run!==coverRun||user?.id!==uid)return;if(!p){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url:'',until:Date.now()+60000});return;}
- const existing=photos.find(x=>x.id===p.id)||previewCache.get(uid+':'+p.id);let url=existing?.previewUntil>Date.now()?(existing.thumbUrl||existing.url):null;
- if(!url){await ensurePhotoPreview(p,uid);url=p.thumbUrl||p.url;}
- if(run===coverRun&&user?.id===uid&&url){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url,until:Date.now()+240000});const tile=[...$('album-tiles').children].find(x=>x.dataset.albumId===a.id);if(tile)tile.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(url)+')';if(currentAlbum?.id===a.id)makeCover(a);}
+ const existing=photos.find(x=>x.id===p.id)||previewCache.get(uid+':'+p.id);let url=existing?.previewUntil>Date.now()?(existing.thumbUrl||existing.url):null;let until=existing?.previewUntil||0;
+ if(!url){await ensurePhotoPreview(p,uid);url=p.thumbUrl||p.url;until=p.previewUntil;}
+ if(run===coverRun&&user?.id===uid&&url){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url,until:Math.min(until,Date.now()+480000)});const tile=[...$('album-tiles').children].find(x=>x.dataset.albumId===a.id);if(tile)tile.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(url)+')';if(currentAlbum?.id===a.id)makeCover(a);}
  }catch(e){console.debug(e);}}));if(run!==coverRun||user?.id!==uid)return;}
 }
 let tileSignature='';
