@@ -561,7 +561,7 @@ if(!config.url?.startsWith('https://') || !config.key || config.key.startsWith('
   client = supabase.createClient(config.url,config.key,{auth:{storageKey:'mazkeret-app-auth-v1'}});
 
   session().catch(e=>{console.error(e);document.body.classList.remove('auth-checking');$('login-panel').hidden=!!user;status(t('שגיאה: ')+(e?.message||t('פעולה נכשלה')));});
-  setInterval(()=>{if(user && !transfer && !loading && document.visibilityState==='visible' && $('viewer').hidden)checkAlbumChanges().catch(console.debug);},60000);
+  setInterval(()=>{if(backgroundReady() && $('viewer').hidden && !document.querySelector('dialog[open]'))checkAlbumChanges().catch(console.debug);},90000);
 }
 
 let transfer=null;
@@ -640,8 +640,11 @@ function notificationCard(b,x){const icon=node('span',undefined,'notification-ic
 function renderNotifications(uid){if(user?.id!==uid||notificationOwner!==uid||!$('notifications-dialog').open)return;const list=$('notifications-list');const scroll=list.scrollTop;list.replaceChildren();const seen=notificationSeen();const all=node('button',t('סימון הכל כנקרא'));all.type='button';all.className='notification-mark-all';all.onclick=action(async()=>{await markNotifications(notificationItems.filter(x=>!notificationSeen().has(x.id)).map(x=>x.id),uid);if(user?.id===uid){list.querySelectorAll('.unread').forEach(b=>b.classList.remove('unread'));all.disabled=true;}});if(notificationItems.length)list.append(all);let notificationGroup='';for(const x of notificationItems){const group=new Date(x.date).toDateString()===new Date().toDateString()?'today':'earlier';if(group!==notificationGroup){list.append(node('h3',t(group==='today'?'היום':'קודם לכן'),'notification-section'));notificationGroup=group;}const b=node('button',undefined,'notification-item');b.type='button';notificationCard(b,x);if(!seen.has(x.id))b.classList.add('unread');b.onclick=action(async()=>{await markNotifications([x.id],uid);if(user?.id!==uid)return;$('notifications-dialog').close();if(x.social){await openFriends();return;}const album=albums.find(a=>a.id===x.album);if(!album)return;currentAlbum=album;globalFavorites=false;mode='all';$('view-mode').value=mode;selectedDay=null;query='';$('photo-search').value='';await refresh();if(x.request)$('members-open').click();else if(x.photo){const p=photos.find(p=>p.id===x.photo);if(p)openViewer(p);}await loadNotifications();});list.append(b);}if(!notificationItems.length)list.textContent=t('אין התראות');list.scrollTop=scroll;}
 $('app-notifications').onclick=action(async()=>{if(!user)return;const uid=user.id;const list=$('notifications-list');$('notifications-dialog').showModal();if(notificationOwner===uid)renderNotifications(uid);else list.textContent=t('טוען…');try{await loadNotifications();if(user?.id===uid&&notificationOwner===uid)renderNotifications(uid);}catch(e){if(user?.id===uid&&notificationOwner!==uid)list.textContent=t('פעולה נכשלה');throw e;}});
 $('notifications-close').onclick=()=>$('notifications-dialog').close();
-setInterval(()=>{if(user&&document.visibilityState==='visible')loadNotifications().catch(console.debug);},15000);
-document.addEventListener('visibilitychange',()=>{if(user&&document.visibilityState==='visible')loadNotifications().catch(console.warn);});
+function backgroundReady(){return !!user&&!transfer&&!loading&&!checkingAlbum&&document.visibilityState==='visible'&&navigator.onLine!==false;}
+let lastNotificationPoll=0;
+function pollNotifications(){if(!backgroundReady()||!$('viewer').hidden||document.querySelector('dialog[open]'))return;if(Date.now()-lastNotificationPoll<45000)return;lastNotificationPoll=Date.now();loadNotifications().catch(console.debug);}
+setInterval(pollNotifications,15000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pollNotifications();});
 
 let planEditing=null,planLoadVersion=0,planCover=null,planCoverVersion=0;
 function renderPlanCover(){const img=$('plan-cover-preview');img.hidden=!planCover;if(planCover)img.src=planCover;else img.removeAttribute('src');$('plan-cover-remove').hidden=!planCover;}
