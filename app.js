@@ -76,13 +76,15 @@ async function loadAlbumCovers(){
  if(run===coverRun&&user?.id===uid&&url){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url,until:Date.now()+240000});const tile=[...$('album-tiles').children].find(x=>x.dataset.albumId===a.id);if(tile)tile.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(url)+')';if(currentAlbum?.id===a.id)makeCover(a);}
  }catch(e){console.debug(e);}}));if(run!==coverRun||user?.id!==uid)return;}
 }
+let tileSignature='';
 function renderTiles() {
+  const signature=JSON.stringify([user?.id,locale(),albums.map(a=>[a.id,a.name,a.owner_id,a.cover_photo_id])]);if(signature===tileSignature&&$('album-tiles').children.length===albums.length){for(const btn of $('album-tiles').children){const active=btn.dataset.albumId===currentAlbum?.id;btn.classList.toggle('active',active);btn.setAttribute('aria-pressed',String(active));}return;}tileSignature=signature;
   $('album-tiles').replaceChildren(...albums.map(a => {
     const btn = node('button', undefined, 'album-tile' + (a.id === currentAlbum?.id ? ' active' : ''));
     btn.dataset.albumId=a.id;const pic = node('div', undefined, 'tile-pic');const cached=albumCoverCache.get(user?.id+':'+a.id);if(cached&&cached.cover===a.cover_photo_id&&cached.until>Date.now())pic.style.backgroundImage='url('+JSON.stringify(cached.url)+')';
     const url=coverUrl(a);if(url)pic.style.backgroundImage=`url(${JSON.stringify(url)})`;
     btn.type='button';btn.setAttribute('aria-pressed',String(a.id===currentAlbum?.id));const caption=node('div',undefined,'album-tile-caption');caption.append(node('strong',a.name),node('small',a.owner_id===user?.id?t("האלבום שלי"):t("אלבום משותף")));btn.append(pic,caption);
-    btn.addEventListener('click', action(async () => { if(loading)return;$('workspace').classList.remove('albums-page');globalFavorites=false;mode='all';$('view-mode').value=mode;currentAlbum = a; selectedDay = null; selectedPhotos.clear();selecting=false; await refresh(); }));
+    btn.addEventListener('pointerdown',()=>{if(!loading&&user&&currentAlbum?.id!==a.id)prefetchAlbum(a.id);},{passive:true});btn.addEventListener('click', action(async () => { if(loading)return;$('workspace').classList.remove('albums-page');globalFavorites=false;mode='all';$('view-mode').value=mode;currentAlbum = albums.find(x=>x.id===a.id)||a; selectedDay = null; selectedPhotos.clear();selecting=false;renderTiles(); await refresh(); }));
     return btn;
   }));
 }
@@ -144,6 +146,9 @@ function render() {
   makeCover(currentAlbum); if(mode==='dates')renderCalendar(); renderGallery();
 }
 async function fetchAlbumPhotos(id,uid){const data=[];for(let offset=0;;offset+=500){const result=await client.from('photos').select('*').eq('album_id',id).order('taken_on',{ascending:false}).order('created_at',{ascending:false}).order('id').range(offset,offset+499);if(result.error)return result;if(user?.id!==uid)return {data:[],error:null};data.push(...result.data);if(result.data.length<500)return {data,error:null};}}
+let albumPrefetch=null;
+function prefetchAlbum(id){const uid=user?.id;if(!uid)return;if(albumPrefetch?.uid===uid&&albumPrefetch.id===id&&albumPrefetch.until>Date.now())return;const entry={uid,id,until:Date.now()+5000,flight:fetchAlbumPhotos(id,uid)};albumPrefetch=entry;entry.flight.catch(()=>{if(albumPrefetch===entry)albumPrefetch=null;});}
+function takeAlbumPrefetch(id,uid){const entry=albumPrefetch;if(entry?.uid!==uid||entry.id!==id||entry.until<Date.now())return null;albumPrefetch=null;return entry.flight.catch(()=>fetchAlbumPhotos(id,uid));}
 const perfSamples=[];function recordPerf(name,start){const ms=Math.round(performance.now()-start);perfSamples.push({name,ms});if(perfSamples.length>80)perfSamples.shift();}window.mazkeretPerformance=()=>perfSamples.map(x=>({...x}));
 let checkingAlbum=false;
 const metadataKey=rows=>JSON.stringify(rows.map(({url,thumbUrl,previewUntil,...p})=>p));
@@ -162,7 +167,7 @@ async function refresh(snapshot=null) {
   loading = true;const refreshStart=performance.now();
   try {
     const priorId = currentAlbum?.id;const uid=user.id,run=++previewRun;for(const p of photos)if(p.previewUntil>Date.now())previewCache.set(uid+':'+p.id,p);for(const [k,p] of previewCache)if(!k.startsWith(uid+':')||p.previewUntil<=Date.now())previewCache.delete(k);while(previewCache.size>1500)previewCache.delete(previewCache.keys().next().value);const priorPhotos=new Map(photos.map(p=>[p.id,p]));
-    const reuse=snapshot?.uid===uid&&snapshot?.aid===priorId;const favFlight=reuse?Promise.resolve(snapshot.fr):client.from('photo_favorites').select('photo_id').eq('user_id',uid).then(x=>x);const requestedId=priorId||sessionStorage.getItem('mazkeret-open-album');const photoQuery=id=>fetchAlbumPhotos(id,uid);const photoFlight=requestedId?(reuse&&requestedId===snapshot.aid?Promise.resolve(snapshot.pr):photoQuery(requestedId).then(x=>x)):null;
+    const reuse=snapshot?.uid===uid&&snapshot?.aid===priorId;const favFlight=reuse?Promise.resolve(snapshot.fr):client.from('photo_favorites').select('photo_id').eq('user_id',uid).then(x=>x);const requestedId=priorId||sessionStorage.getItem('mazkeret-open-album');const photoQuery=id=>takeAlbumPrefetch(id,uid)||fetchAlbumPhotos(id,uid);const photoFlight=requestedId?(reuse&&requestedId===snapshot.aid?Promise.resolve(snapshot.pr):photoQuery(requestedId).then(x=>x)):null;
     const albumResult=reuse?snapshot.ar:await client.from('albums').select('*').order('created_at',{ascending:false});if(user?.id!==uid)return;albums=ok(albumResult);recordPerf('album-list',refreshStart);
     const requested = sessionStorage.getItem('mazkeret-open-album');
     currentAlbum = albums.find(a=>a.id===priorId) || albums.find(a=>a.id===requested) || albums[0] || null;
