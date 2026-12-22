@@ -69,14 +69,14 @@ async function fetchAlbumCovers(){
  const run=++coverRun,uid=user?.id;if(!uid)return;
  const snapshot=albums.slice();const valid=new Set(snapshot.map(a=>uid+':'+a.id));for(const k of albumCoverCache.keys())if(!valid.has(k))albumCoverCache.delete(k);
  const pending=snapshot.filter(a=>{const c=albumCoverCache.get(uid+':'+a.id);return !c||c.cover!==a.cover_photo_id||c.until<Date.now();}).sort((a,b)=>Number(b.id===currentAlbum?.id)-Number(a.id===currentAlbum?.id));const explicit=new Map();const localById=new Map(photos.map(p=>[p.id,p]));const ids=[...new Set(pending.map(a=>a.cover_photo_id).filter(id=>id&&!localById.has(id)))];const queries=[];for(let j=0;j<ids.length;j+=100)queries.push(client.from('photos').select('id,album_id,storage_path,thumbnail_path,mime_type').in('id',ids.slice(j,j+100)));const explicitReady=Promise.all(queries).then(results=>{for(const result of results)if(!result.error)for(const p of result.data)explicit.set(p.id,p);});
- for(let j=0;j<pending.length;j+=12){await Promise.all(pending.slice(j,j+12).map(async a=>{try{
+ let cursor=0;const worker=async()=>{while(run===coverRun&&user?.id===uid&&cursor<pending.length){const a=pending[cursor++];try{
  if(a.cover_photo_id&&!localById.has(a.cover_photo_id))await explicitReady;if(run!==coverRun||user?.id!==uid)return;let p=a.cover_photo_id?(localById.get(a.cover_photo_id)||explicit.get(a.cover_photo_id)):photos.find(x=>x.album_id===a.id&&isPhoto(x));if(p?.album_id!==a.id)p=null;
  if(!p||!isPhoto(p))p=ok(await client.from('photos').select('id,album_id,storage_path,thumbnail_path,mime_type').eq('album_id',a.id).like('mime_type','image/%').order('taken_on',{ascending:false}).limit(1).maybeSingle());
- if(run!==coverRun||user?.id!==uid)return;if(!p){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url:'',until:Date.now()+60000});return;}
- const existing=photos.find(x=>x.id===p.id)||previewCache.get(uid+':'+p.id);let url=existing?.previewUntil>Date.now()?(existing.thumbUrl||existing.url):null;let until=existing?.previewUntil||0;
+ if(run!==coverRun||user?.id!==uid)return;if(!p){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url:'',until:Date.now()+60000});continue;}
+ const local=localById.get(p.id);const existing=local?.previewUntil>Date.now()?local:previewCache.get(uid+':'+p.id);let url=existing?.previewUntil>Date.now()?(existing.thumbUrl||existing.url):null;let until=existing?.previewUntil||0;
  if(!url){await ensurePhotoPreview(p,uid);url=p.thumbUrl||p.url;until=p.previewUntil;}
- if(run===coverRun&&user?.id===uid&&url){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url,until:Math.min(until,Date.now()+480000)});const tile=[...$('album-tiles').children].find(x=>x.dataset.albumId===a.id);if(tile)tile.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(url)+')';if(currentAlbum?.id===a.id)makeCover(a);}
- }catch(e){console.debug(e);}}));if(run!==coverRun||user?.id!==uid)return;}
+ if(run===coverRun&&user?.id===uid&&url){albumCoverCache.set(uid+':'+a.id,{cover:a.cover_photo_id,url,until:Math.min(until,Date.now()+480000)});const tile=[...$('album-tiles').children].find(x=>x.dataset.albumId===a.id);if(tile){const pic=tile.querySelector('.tile-pic');const started=performance.now();const img=new Image();img.onload=()=>{if(user?.id===uid&&tile.isConnected)recordPerf('album-cover-visible',started);};img.src=url;pic.style.backgroundImage='url('+JSON.stringify(url)+')';}if(currentAlbum?.id===a.id)makeCover(a);}
+ }catch(e){console.debug(e);}}};await Promise.all(Array.from({length:Math.min(12,pending.length)},worker));
 }
 let tileSignature='';
 function renderTiles() {
