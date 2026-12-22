@@ -244,12 +244,12 @@ const readQueue=uid=>queueOp('readonly',s=>s.get(uid));
 const writeQueue=q=>queueOp('readwrite',s=>s.put(q));
 const clearQueue=uid=>queueOp('readwrite',s=>s.delete(uid));
 async function runQueued(q){if(user?.id!==q.uid)return;const album=albums.find(a=>a.id===q.albumId);if(!album)throw Error(queueLabel('האלבום אינו זמין','Album unavailable'));currentAlbum=album;selectedDay=null;await withTransfer('מעלה זיכרונות',q.items.length,q.items.reduce((n,x)=>n+x.file.size,0),()=>uploadBatch(q.items.map(x=>x.file),q.metadata,q));}
-async function resumeQueue(){if(!user||transfer)return false;let q;try{q=await readQueue(user.id);}catch{return false;}if(!q?.items.length)return false;if(confirm(queueLabel('נשארו העלאות במכשיר. להמשיך אותן?','Pending uploads on this device. Resume?')+' ('+q.items.length+')')){await runQueued(q);return true;}if(confirm(queueLabel('להסיר את תור ההעלאות המקומי? תמונות שכבר הועלו לא יימחקו.','Discard local queue? Already uploaded photos will remain.'))){await clearQueue(q.uid);return false;}return true;}
+async function resumeQueue(){if(!user||transfer)return false;const uid=user.id;let q;try{q=await readQueue(uid);}catch{return false;}if(user?.id!==uid)return true;if(!q?.items.length)return false;if(confirm(queueLabel('נשארו העלאות במכשיר. להמשיך אותן?','Pending uploads on this device. Resume?')+' ('+q.items.length+')')){await runQueued(q);return true;}if(confirm(queueLabel('להסיר את תור ההעלאות המקומי? תמונות שכבר הועלו לא יימחקו.','Discard local queue? Already uploaded photos will remain.'))){await clearQueue(q.uid);return false;}return true;}
 async function uploadFiles(files,metadata={}){if(!user||!currentAlbum||!files.length)return;if(await resumeQueue())return;const q={uid:user.id,albumId:currentAlbum.id,metadata:{...metadata,date:metadata.date||selectedDay||''},items:files.map(file=>({id:crypto.randomUUID(),file}))};if(confirm(queueLabel('לשמור זמנית את הקבצים במכשיר כדי להמשיך העלאה לאחר סגירת האפליקציה? מומלץ רק במכשיר פרטי.','Temporarily keep files on this device to resume after closing? Only recommended on a private device.'))){try{await writeQueue(q);}catch{status(queueLabel('לא ניתן לשמור תור מקומי. ההעלאה תמשיך כרגיל.','Local queue unavailable. Uploading normally.'));return withTransfer('מעלה זיכרונות',files.length,files.reduce((n,f)=>n+f.size,0),()=>uploadBatch(files,metadata));}return runQueued(q);}return withTransfer('מעלה זיכרונות',files.length,files.reduce((n,f)=>n+f.size,0),()=>uploadBatch(files,metadata));}
 async function uploadWithRetry(p,kind,file){
  const uid=user.id;let last;
  for(let attempt=0;attempt<3;attempt++){
- if(transfer?.cancelled||user?.id!==uid)throw Error('cancelled');
+ if(transfer?.cancelled||user?.id!==uid)throw Error(t('הפעולה בוטלה.'));
  if(attempt){status(t("ממתין לחיבור ומנסה שוב…"));await new Promise(r=>setTimeout(r,attempt*2000));if(transfer?.cancelled||user?.id!==uid)throw Error('cancelled');
  try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
  try{return await r2('upload',p,kind,file);}catch(e){last=e;if([400,401,403,404,413,429].includes(e.httpStatus))throw e;}
@@ -273,18 +273,18 @@ async function uploadBatch(files,metadata={},queue=null){
     if(user?.id!==uid||currentAlbum?.id!==albumId)break;
     const sig=signature(f.name,f.size,mime);
     if(!item?.started&&candidates.has(sig)&&!confirm(duplicateLabel('ייתכן שהקובץ כבר נמצא באלבום: ','This file may already be in the album: ')+f.name+'\n'+duplicateLabel('להעלות בכל זאת?','Upload anyway?'))){duplicates++;await complete(item);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}continue;}
-    const id=item?.id||crypto.randomUUID(),path=`${albumId}/${uid}/${id}.r2`;const [taken_on,small]=await Promise.all([metadata.date||selectedDay||inferredDate(f),thumbnail(f)]);if(transfer?.cancelled)break;
-    const p={id,album_id:currentAlbum.id,uploader_id:user.id,storage_path:path,file_name:f.name,mime_type:mime,file_size:f.size,taken_on};if(metadata.event)p.event_name=metadata.event;if(metadata.people?.length)p.people=metadata.people;if(metadata.location){p.place=metadata.location.label;p.latitude=metadata.location.lat;p.longitude=metadata.location.lng;}
+    const id=item?.id||crypto.randomUUID(),path=`${albumId}/${uid}/${id}.r2`;const [taken_on,small]=await Promise.all([metadata.date||selectedDay||inferredDate(f),thumbnail(f)]);if(transfer?.cancelled||user?.id!==uid||currentAlbum?.id!==albumId)break;
+    const p={id,album_id:albumId,uploader_id:uid,storage_path:path,file_name:f.name,mime_type:mime,file_size:f.size,taken_on};if(metadata.event)p.event_name=metadata.event;if(metadata.people?.length)p.people=metadata.people;if(metadata.location){p.place=metadata.location.label;p.latitude=metadata.location.lat;p.longitude=metadata.location.lng;}
     status(t("מעלה {0}/{1}: {2}",uploaded+1,files.length,f.name));
     // Metadata must exist before the server can authorize an upload.
     p.thumbnail_path=small?path+'.thumb.jpg':null;
     let result;try{if(item){item.started=true;await writeQueue(queue);const existing=ok(await client.from('photos').select('id').eq('id',id).maybeSingle());if(!existing)ok(await client.from('photos').insert(p));}else ok(await client.from('photos').insert(p));}catch(e){failed++;console.warn('Photo metadata unavailable',e);break;}
     try{if(item&&(await r2('upload_status',p,'original')).state==='ready')result={ok:true};else result=await uploadWithRetry(p,'original',new File([f],f.name,{type:mime}));}catch(e){failed++;if(queue)break;try{ok(await client.rpc('mazkeret_delete_photo',{p:p.id}));}catch(cleanupError){console.warn('Upload cleanup requires verification',cleanupError);break;}if(transfer?.cancelled||navigator.onLine===false||e.httpStatus===413||e.httpStatus===401||e.httpStatus===403||e.httpStatus===409)break;continue;}
     warning=Math.max(warning,result.warning||0);uploaded++;candidates.add(sig);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}
-    if(small&&!transfer?.cancelled)try{const thumb=await uploadWithRetry(p,'thumbnail',small);warning=Math.max(warning,thumb.warning||0);}catch(e){console.warn('Thumbnail unavailable');}
+    if(small&&!transfer?.cancelled&&user?.id===uid)try{const thumb=await uploadWithRetry(p,'thumbnail',small);warning=Math.max(warning,thumb.warning||0);}catch(e){console.warn('Thumbnail unavailable');}
     await complete(item);
   }
-  await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(duplicates?' · '+duplicateLabel('כפילויות שדולגו: ','Possible duplicates skipped: ')+duplicates:'')+(failed||transfer?.cancelled?' · '+t('הועלו {0} מתוך {1}',uploaded,files.length)+' · '+t(transfer?.cancelled?'הפעולה בוטלה.':'פעולה נכשלה'):'')+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
+  if(user?.id!==uid)return;await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(duplicates?' · '+duplicateLabel('כפילויות שדולגו: ','Possible duplicates skipped: ')+duplicates:'')+(failed||transfer?.cancelled?' · '+t('הועלו {0} מתוך {1}',uploaded,files.length)+' · '+t(transfer?.cancelled?'הפעולה בוטלה.':'פעולה נכשלה'):'')+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
 }
 async function getBlob(p){let blob;if(!isR2(p)){blob=ok(await client.storage.from(BUCKET).download(p.storage_path));}else{const response=await fetch(await r2Url(p),{signal:transfer?.controller.signal});if(!response.ok)throw Error(t('פעולה נכשלה'));if(response.body&&transfer){const reader=response.body.getReader(),chunks=[];let n=0;while(true){const {done,value}=await reader.read();if(done)break;chunks.push(value);n+=value.length;updateTransfer(n);}blob=new Blob(chunks,{type:p.mime_type});}else blob=await response.blob();}if(transfer){transfer.done++;transfer.bytes+=blob.size;updateTransfer();}return blob;}
 
@@ -377,7 +377,7 @@ authSubmit('code-form',"מאמת קוד…",async()=>{
   ok(await client.auth.verifyOtp({email:pendingEmail,token:$('otp').value.trim(),type:'email'}));
   $('code-dialog').close();$('otp').value='';pendingEmail='';resendAt=0;updateResend();await session(language);status(t("התחברת בהצלחה!"));
 });
-$('logout').addEventListener('click',action(async()=>{await disablePush(false);ok(await client.auth.signOut());location.reload();}));
+$('logout').addEventListener('click',action(async()=>{if(transfer)throw Error(t('פעולה מתבצעת'));const uid=user?.id;if(uid){let q;try{q=await readQueue(uid);}catch{}if(q?.items.length&&!confirm(queueLabel('התנתקות תסיר את תור ההעלאות המקומי. קבצים שכבר הועלו יישארו. להמשיך?','Signing out clears pending local uploads. Already uploaded files remain. Continue?')))return;try{await clearQueue(uid);}catch(e){if(q?.items.length)throw e;}}if($('share-ready').open)$('share-ready').close();try{await disablePush(false);}catch(e){console.warn('Push cleanup unavailable',e);}ok(await client.auth.signOut());location.reload();}));
 $('new-album').addEventListener('click',action(addAlbum));
 $('share').addEventListener('click',action(()=>shareAlbum(false)));
 $('regenerate').addEventListener('click',action(()=>shareAlbum(true)));
