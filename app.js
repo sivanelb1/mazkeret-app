@@ -233,6 +233,17 @@ async function thumbnail(file){
   let bitmap;try{bitmap=await createImageBitmap(file);const scale=Math.min(1,320/Math.max(bitmap.width,bitmap.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(bitmap.width*scale));c.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(bitmap,0,0,c.width,c.height);return await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',0.65));}catch{return null;}finally{bitmap?.close();}
 }
 async function uploadFiles(files,metadata={}){return withTransfer('מעלה זיכרונות',files.length,files.reduce((n,f)=>n+f.size,0),()=>uploadBatch(files,metadata));}
+async function uploadWithRetry(p,kind,file){
+ const uid=user.id;let last;
+ for(let attempt=0;attempt<3;attempt++){
+ if(transfer?.cancelled||user?.id!==uid)throw Error('cancelled');
+ if(attempt){status(language==='he'?'ממתין לחיבור ומנסה שוב…':'Waiting for connection and retrying…');await new Promise(r=>setTimeout(r,attempt*2000));if(transfer?.cancelled||user?.id!==uid)throw Error('cancelled');
+ try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
+ try{return await r2('upload',p,kind,file);}catch(e){last=e;if([400,401,403,404,413,429].includes(e.httpStatus))throw e;}
+ }
+ try{if(user?.id===uid&&(await r2('upload_status',p,kind)).state==='ready')return {ok:true};}catch{}
+ throw last||Error('Upload pending');
+}
 async function uploadBatch(files,metadata={}){
   if(!currentAlbum || !files.length)return;
   const allowed=new Set(['image/jpeg','image/png','image/webp','image/gif','image/heic','image/heif','image/avif','video/mp4','video/quicktime']);
@@ -254,9 +265,9 @@ async function uploadBatch(files,metadata={}){
     // Metadata must exist before the server can authorize an upload.
     p.thumbnail_path=small?path+'.thumb.jpg':null;
     let result;try{ok(await client.from('photos').insert(p));}catch(e){failed++;console.warn('Photo metadata unavailable',e);break;}
-    try{result=await r2('upload',p,'original',new File([f],f.name,{type:mime}));}catch(e){failed++;try{ok(await client.rpc('mazkeret_delete_photo',{p:p.id}));}catch(cleanupError){console.warn('Upload cleanup requires verification',cleanupError);break;}if(transfer?.cancelled||navigator.onLine===false||e.httpStatus===413||e.httpStatus===401||e.httpStatus===403||e.httpStatus===409)break;continue;}
+    try{result=await uploadWithRetry(p,'original',new File([f],f.name,{type:mime}));}catch(e){failed++;try{ok(await client.rpc('mazkeret_delete_photo',{p:p.id}));}catch(cleanupError){console.warn('Upload cleanup requires verification',cleanupError);break;}if(transfer?.cancelled||navigator.onLine===false||e.httpStatus===413||e.httpStatus===401||e.httpStatus===403||e.httpStatus===409)break;continue;}
     warning=Math.max(warning,result.warning||0);uploaded++;candidates.add(sig);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}
-    if(small&&!transfer?.cancelled)try{const thumb=await r2('upload',p,'thumbnail',small);warning=Math.max(warning,thumb.warning||0);}catch(e){console.warn('Thumbnail unavailable');}
+    if(small&&!transfer?.cancelled)try{const thumb=await uploadWithRetry(p,'thumbnail',small);warning=Math.max(warning,thumb.warning||0);}catch(e){console.warn('Thumbnail unavailable');}
   }
   await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(duplicates?' · '+duplicateLabel('כפילויות שדולגו: ','Possible duplicates skipped: ')+duplicates:'')+(failed||transfer?.cancelled?' · '+t('הועלו {0} מתוך {1}',uploaded,files.length)+' · '+t(transfer?.cancelled?'הפעולה בוטלה.':'פעולה נכשלה'):'')+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
 }
