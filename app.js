@@ -12,7 +12,7 @@ if(!locales[language])language='he';
 const locale=()=>locales[language];
 const t=(key,...args)=>(dictionaries[key]?.[language]||key).replace(/\{(\d+)\}/g,(_,i)=>String(args[i]??''));
 function applyLanguage(){
- document.documentElement.lang=language;document.documentElement.dir=['he','ar'].includes(language)?'rtl':'ltr';
+ syncConnection();document.documentElement.lang=language;document.documentElement.dir=['he','ar'].includes(language)?'rtl':'ltr';
  document.querySelectorAll('dialog').forEach(e=>e.dir=document.documentElement.dir);
  document.title=t('מזכרת — כל הזיכרונות שלנו');
  document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.dataset.i18n));document.querySelectorAll('[data-placeholder]').forEach(e=>e.placeholder=t(e.dataset.placeholder));
@@ -22,6 +22,7 @@ function applyLanguage(){
  $('prev-month').textContent=document.documentElement.dir==='rtl'?'❯':'❮';$('next-month').textContent=document.documentElement.dir==='rtl'?'❮':'❯';
 }
 
+const offlineBanner=node('div',undefined,'offline-banner');offlineBanner.setAttribute('role','status');offlineBanner.hidden=true;document.body.prepend(offlineBanner);function syncConnection(){offlineBanner.textContent=t("אין חיבור לאינטרנט. התחברו מחדש ונסו שוב.");offlineBanner.hidden=navigator.onLine!==false;}window.addEventListener('offline',syncConnection);window.addEventListener('online',syncConnection);syncConnection();
 const config = window.MAZKERET_CONFIG || {};
 let client = null, user = null, albums = [], currentAlbum = null, photos = [], selectedDay = null, viewing = null;
 let month = new Date(new Date().getFullYear(), new Date().getMonth(), 1), loading = false;
@@ -45,7 +46,7 @@ const parseDay = (k) => { const [y,m,d] = k.split('-').map(Number); return new D
 const labelDay = (k) => parseDay(k).toLocaleDateString(locale(),{day:'numeric',month:'long',year:'numeric'});
 const ok = (r) => { if (r.error) throw r.error; return r.data; };
 const status = (m) => { $('status').textContent = m || ''; };
-const action = (fn) => async (...args) => { try { await fn(...args); } catch (e) { console.error(e); status(t("שגיאה: ") + (e?.message || t("פעולה נכשלה"))); } };
+const action = (fn) => async (...args) => { try { await fn(...args); } catch (e) { console.error(e); status(navigator.onLine===false?t("אין חיבור לאינטרנט. התחברו מחדש ונסו שוב."):t("שגיאה: ") + (e?.message || t("פעולה נכשלה"))); } };
 const isPhoto = (p) => p.mime_type?.startsWith('image/');
 let defaultMode='all', mode='all', query='', favorites=new Set(), selecting=false, selectedPhotos=new Set();
 const hasTaggedLocation=p=>p.latitude!=null&&p.longitude!=null&&Number.isFinite(Number(p.latitude))&&Number.isFinite(Number(p.longitude))&&Math.abs(Number(p.latitude))<=90&&Math.abs(Number(p.longitude))<=180;
