@@ -480,7 +480,7 @@ let installPrompt=null;window.addEventListener('beforeinstallprompt',e=>{e.preve
 $('install-app').onclick=async()=>{if(installPrompt){await installPrompt.prompt();await installPrompt.userChoice;installPrompt=null;}else alert(t('פתחו את תפריט הדפדפן ובחרו הוספה למסך הבית. באייפון: Safari, שיתוף, הוספה למסך הבית.'));};
 if(window.matchMedia('(display-mode: standalone)').matches||navigator.standalone)$('install-app').hidden=true;
 window.addEventListener('appinstalled',()=>{$('install-app').hidden=true;});
-if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>reg.update()).catch(console.warn);
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(reg=>{let lastCheck=0;const check=()=>{if(navigator.onLine===false||document.hidden||Date.now()-lastCheck<60000)return;lastCheck=Date.now();reg.update().catch(console.debug);};check();document.addEventListener('visibilitychange',check);window.addEventListener('online',check);}).catch(console.warn);
 
 let recapRun=0;
 const recapText=(he,en)=>dictionaries[he]?t(he):language==='he'?he:en;
