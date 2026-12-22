@@ -155,7 +155,7 @@ async function refresh() {
   if (!client || !user || loading) return;
   loading = true;
   try {
-    const priorId = currentAlbum?.id;const previousAlbumId=photos[0]?.album_id;const uid=user.id,run=++previewRun;for(const p of photos)if(p.previewUntil>Date.now())previewCache.set(uid+':'+p.id,p);for(const [k,p] of previewCache)if(!k.startsWith(uid+':')||p.previewUntil<=Date.now())previewCache.delete(k);while(previewCache.size>1500)previewCache.delete(previewCache.keys().next().value);const priorPhotos=new Map(photos.map(p=>[p.id,p]));
+    const priorId = currentAlbum?.id;const uid=user.id,run=++previewRun;for(const p of photos)if(p.previewUntil>Date.now())previewCache.set(uid+':'+p.id,p);for(const [k,p] of previewCache)if(!k.startsWith(uid+':')||p.previewUntil<=Date.now())previewCache.delete(k);while(previewCache.size>1500)previewCache.delete(previewCache.keys().next().value);const priorPhotos=new Map(photos.map(p=>[p.id,p]));
     const favFlight=client.from('photo_favorites').select('photo_id').eq('user_id',uid).then(x=>x);const requestedId=priorId||sessionStorage.getItem('mazkeret-open-album');const photoQuery=id=>fetchAlbumPhotos(id,uid);const photoFlight=requestedId?photoQuery(requestedId).then(x=>x):null;
     albums = ok(await client.from('albums').select('*').order('created_at',{ascending:false}));
     const requested = sessionStorage.getItem('mazkeret-open-album');
@@ -227,18 +227,13 @@ function mimeFor(file){
   const ext=file.name.split('.').pop().toLowerCase();
   return ({heic:'image/heic',heif:'image/heif',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',mp4:'video/mp4',mov:'video/quicktime'})[ext]||'';
 }
-function extension(file,mime){
-  const ext=file.name.split('.').pop().toLowerCase();
-  if (/^(jpe?g|png|webp|gif|heic|heif|mov|mp4)$/.test(ext))return ext;
-  return ({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/quicktime':'mov'})[mime]||'bin';
-}
 async function videoThumbnail(file){const video=document.createElement('video'),url=URL.createObjectURL(file);video.muted=true;video.playsInline=true;video.preload='auto';try{return await new Promise(resolve=>{let done=false;const finish=value=>{if(done)return;done=true;clearTimeout(timer);resolve(value);};const timer=setTimeout(()=>finish(null),8000);video.onerror=()=>finish(null);video.onloadeddata=()=>{try{if(!video.videoWidth||!video.videoHeight)return finish(null);const scale=Math.min(1,320/Math.max(video.videoWidth,video.videoHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(video.videoWidth*scale));c.height=Math.max(1,Math.round(video.videoHeight*scale));c.getContext('2d').drawImage(video,0,0,c.width,c.height);c.toBlob(finish,'image/jpeg',.65);}catch{finish(null);}};video.src=url;});}finally{video.pause();video.removeAttribute('src');video.load();URL.revokeObjectURL(url);}}
 async function thumbnail(file){
   if(mimeFor(file).startsWith('video/'))return videoThumbnail(file);
   if(!mimeFor(file).startsWith('image/'))return null;
   let bitmap;try{bitmap=await createImageBitmap(file);const scale=Math.min(1,320/Math.max(bitmap.width,bitmap.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(bitmap.width*scale));c.height=Math.max(1,Math.round(bitmap.height*scale));const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(bitmap,0,0,c.width,c.height);return await new Promise(resolve=>c.toBlob(resolve,'image/jpeg',0.65));}catch{return null;}finally{bitmap?.close();}
 }
-const queueLabel=(he,en)=>language==='he'?he:en;
+const queueLabel=(he,en)=>dictionaries[he]?t(he):language==='he'?he:en;
 function queueDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open('mazkeret-upload-queue',1);req.onupgradeneeded=()=>req.result.createObjectStore('batches',{keyPath:'uid'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 async function queueOp(mode,fn){const db=await queueDB();try{return await new Promise((resolve,reject)=>{const tx=db.transaction('batches',mode),req=fn(tx.objectStore('batches'));tx.oncomplete=()=>resolve(req.result);tx.onabort=tx.onerror=()=>reject(tx.error||req.error);});}finally{db.close();}}
 const readQueue=uid=>queueOp('readonly',s=>s.get(uid));
@@ -265,7 +260,7 @@ async function uploadBatch(files,metadata={},queue=null){
   const albumId=currentAlbum.id,uid=user.id;
   const candidates=new Set();const signature=(name,size,mime)=>JSON.stringify([name,size,mime]);
   for(let offset=0;;offset+=500){const rows=ok(await client.from('photos').select('file_name,file_size,mime_type').eq('album_id',albumId).order('id').range(offset,offset+499));for(const p of rows)candidates.add(signature(p.file_name,p.file_size,p.mime_type));if(rows.length<500)break;if(transfer?.cancelled||user?.id!==uid)return;}
-  const duplicateLabel=(he,en)=>language==='he'?he:en;
+  const duplicateLabel=(he,en)=>dictionaries[he]?t(he):language==='he'?he:en;
   const queueItems=queue?[...queue.items]:[];let fileIndex=0;const complete=async item=>{if(!queue||!item)return;queue.items=queue.items.filter(x=>x.id!==item.id);if(queue.items.length)await writeQueue(queue);else await clearQueue(queue.uid);};
   for(const f of files){
     const item=queueItems[fileIndex++];if(transfer?.cancelled)break;
