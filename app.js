@@ -209,9 +209,10 @@ async function shareAlbum(rotate=false) {
     token=ok(await client.rpc('rotate_album_invite',{a:currentAlbum.id}));currentAlbum.invite_token=token;
   }
   const u=new URL(new URL('./',location.href).href);u.searchParams.set('join',token);
-  if(!rotate && navigator.share){try{await navigator.share({title:currentAlbum.name,url:u.toString()});return}catch(e){if(e.name==='AbortError')return;}}
-  if(navigator.clipboard && window.isSecureContext){await navigator.clipboard.writeText(u.toString());status(t("קישור ההזמנה הועתק!"));}
-  else prompt(t("העתיקו את הקישור הזה"),u.toString());
+  const message=t("הזמנתי אותך להצטרף לאלבום ״{0}״ שלי במזכרת 📸 בואו נשתף זיכרונות יחד!",currentAlbum.name);const invitation=message+'\n\n'+u.toString();
+  if(!rotate && navigator.share){try{await navigator.share({title:currentAlbum.name,text:message,url:u.toString()});return}catch(e){if(e.name==='AbortError')return;}}
+  if(navigator.clipboard && window.isSecureContext){await navigator.clipboard.writeText(rotate?u.toString():invitation);status(t("קישור ההזמנה הועתק!"));}
+  else prompt(t("העתיקו את הקישור הזה"),rotate?u.toString():invitation);
 }
 async function inferredDate(file){
   if(file.type.startsWith('image/')){await loadLibrary('exifr').catch(console.debug);
@@ -412,7 +413,7 @@ swipeStage.addEventListener('touchmove',e=>{if(!swipeStart||e.touches.length!==1
 swipeStage.addEventListener('touchend',e=>{if(!swipeStart||zoom>1){resetSwipe();return;}const dx=e.changedTouches[0].clientX-swipeStart[0],dy=e.changedTouches[0].clientY-swipeStart[1],fast=performance.now()-swipeStart[2]<300,delta=dx<0?1:-1;const list=mapSequence(),i=list.findIndex(p=>p.id===viewing?.id);if(Math.abs(dx)>(fast?45:Math.min(100,swipeStage.clientWidth*.22))&&Math.abs(dx)>Math.abs(dy)*1.2&&list[i+delta]){swipeStart=null;stepViewer(delta);}else resetSwipe();},{passive:true});swipeStage.addEventListener('touchcancel',resetSwipe);
 $('photo-search').oninput=()=>{query=$('photo-search').value.trim().toLocaleLowerCase();renderGallery();};
 $('download-filter').onclick=action(()=>downloadZip(current()));
-$('app-share').onclick=action(async()=>{const url=new URL('./',location.href).href;if(navigator.share){try{await navigator.share({title:'MAZKERET',url});return;}catch(e){if(e.name==='AbortError')return;}}await navigator.clipboard.writeText(url);status(t('קישור ההזמנה הועתק!'));});
+$('app-share').onclick=action(async()=>{const url=new URL('./',location.href).href;const message=t("בואו להכיר את מזכרת 📸 מקום אחד לשמור ולשתף את הרגעים היפים שלנו.");if(navigator.share){try{await navigator.share({title:'MAZKERET',text:message,url});return;}catch(e){if(e.name==='AbortError')return;}}await navigator.clipboard.writeText(message+'\n\n'+url);status(t('קישור ההזמנה הועתק!'));});
 async function loadComments(p){const list=$('comments');list.replaceChildren();const [result,members]=await Promise.all([client.from('photo_comments').select('id,user_id,body,created_at').eq('photo_id',p.id).order('created_at'),client.rpc('mazkeret_members',{a:p.album_id})]);const rows=ok(result);if(viewing?.id!==p.id)return;const names=new Map((members.data||[]).map(m=>[m.user_id,m.display_name]));for(const c of rows){const line=node('article',undefined,'comment-row');const who=names.get(c.user_id)||c.user_id.slice(0,8);const icon=node('span',who.slice(0,1).toUpperCase(),'comment-avatar');const body=node('div',undefined,'comment-body');body.append(node('strong',who),node('p',c.body),node('small',new Date(c.created_at).toLocaleString(locale())));line.append(icon,body);if(c.user_id===user.id){const b=node('button','×');b.onclick=action(async()=>{ok(await client.from('photo_comments').delete().eq('id',c.id));await loadComments(p);});line.append(b);}list.append(line);}}
 $('comment-form').onsubmit=action(async e=>{e.preventDefault();if(!viewing)return;const body=$('comment-text').value.trim();if(!body)return;ok(await client.from('photo_comments').insert({photo_id:viewing.id,user_id:user.id,body}));$('comment-text').value='';await loadComments(viewing);});
 
@@ -657,7 +658,7 @@ let avatarData=null;
 function renderAvatar(){const head=$('nav-profile');head.style.backgroundImage=avatarData?`url(${JSON.stringify(avatarData)})`:'';head.classList.toggle('has-avatar',!!avatarData);const img=$('avatar-preview');img.hidden=!avatarData;if(avatarData)img.src=avatarData;else img.removeAttribute('src');}
 $('avatar-file').onchange=action(async()=>{const f=$('avatar-file').files[0];if(!f)return;if(f.size>20000000)throw Error(t('פעולה נכשלה'));const bitmap=await createImageBitmap(f);try{const canvas=document.createElement('canvas');canvas.width=canvas.height=160;const side=Math.min(bitmap.width,bitmap.height);canvas.getContext('2d').drawImage(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side,0,0,160,160);avatarData=canvas.toDataURL('image/jpeg',0.7);renderAvatar();}finally{bitmap.close();}});
 $('avatar-remove').onclick=()=>{avatarData=null;$('avatar-file').value='';renderAvatar();};
-$('request-share').onclick=action(async()=>{if(!currentAlbum?.request_token)return;const url=new URL('./',location.href);url.searchParams.set('request',currentAlbum.request_token);if(navigator.share){try{await navigator.share({title:currentAlbum.name,url:url.toString()});return;}catch(e){if(e.name==='AbortError')return;}}await navigator.clipboard.writeText(url.toString());status(t('קישור ההזמנה הועתק!'));});
+$('request-share').onclick=action(async()=>{if(!currentAlbum?.request_token)return;const url=new URL('./',location.href);url.searchParams.set('request',currentAlbum.request_token);const message=t("רוצה להצטרף לאלבום ״{0}״ במזכרת? 📸 אפשר לשלוח בקשת הצטרפות בקישור הבא:",currentAlbum.name);if(navigator.share){try{await navigator.share({title:currentAlbum.name,text:message,url:url.toString()});return;}catch(e){if(e.name==='AbortError')return;}}await navigator.clipboard.writeText(message+'\n\n'+url.toString());status(t('קישור ההזמנה הועתק!'));});
 
 
 let tagNames=[];
