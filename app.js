@@ -89,10 +89,10 @@ function renderCalendar() {
   for (let i=0; i<new Date(year,mon,1).getDay(); i++) parent.append(node('div',undefined,'calendar-spacer'));
   for (let d=1;d<=new Date(year,mon+1,0).getDate();d++) {
     const k = dateKey(new Date(year,mon,d));
-    const p = photos.find(p => p.taken_on === k && isPhoto(p) && (p.thumbUrl||p.url));
+    const p = photos.find(p => p.taken_on === k && isPhoto(p));
     const button = node('button',undefined,'day'+(p?' has-photo':' empty')+(selectedDay===k?' active':''));
     button.type = 'button'; button.setAttribute('aria-label',labelDay(k) + (p ? t(" עם תמונות") : ''));
-    if (p) { const image=node('img'); image.src=p.thumbUrl||p.url; image.alt=''; image.loading='lazy'; button.append(image); }
+    if (p) { const image=node('img'); image.alt=''; image.loading='lazy'; button.append(image);const uid=user?.id;if(p.previewUntil>Date.now()&&(p.thumbUrl||p.url))image.src=p.thumbUrl||p.url;else{(async()=>{try{let url;if(isR2(p)){if(p.thumbnail_path)url=await r2Url(p,'thumbnail').catch(()=>null);if(!url)url=await r2Url(p);}else{if(p.thumbnail_path)url=(await client.storage.from(BUCKET).createSignedUrl(p.thumbnail_path,900)).data?.signedUrl;if(!url)url=ok(await client.storage.from(BUCKET).createSignedUrl(p.storage_path,900)).signedUrl;}if(user?.id===uid&&image.isConnected)image.src=url;}catch(e){console.debug(e);}})();} }
     button.append(node('span',String(d)));button.dataset.journalDate=k;markJournalDay(button,k);
     button.addEventListener('click',()=>{ selectedDay = k; renderCalendar(); renderGallery(); });
     parent.append(button);
@@ -162,7 +162,7 @@ async function refresh() {
     if (currentAlbum) sessionStorage.setItem('mazkeret-open-album',currentAlbum.id);
     photos = currentAlbum ? ok(await (currentAlbum.id===requestedId&&photoFlight?photoFlight:photoQuery(currentAlbum.id))) : [];
     for(const p of photos){const old=priorPhotos.get(p.id)||previewCache.get(uid+':'+p.id);if(old&&old.storage_path===p.storage_path&&old.thumbnail_path===p.thumbnail_path){if(old.previewUntil>Date.now()){p.url=old.url;p.thumbUrl=old.thumbUrl;p.previewUntil=old.previewUntil;}}}
-    if(user?.id!==uid)return;mapCache=null;const sameAlbum=previousAlbumId===currentAlbum?.id;const unchanged=sameAlbum&&metadataKey([...priorPhotos.values()])===metadataKey(photos);if(unchanged&&mode==='all'&&!globalFavorites&&!selecting){renderTiles();makeCover(currentAlbum);$('album-name').textContent=currentAlbum.name;$('album-meta').textContent=t('{0} זיכרונות · {1} משתפים',photos.length,new Set(photos.map(p=>p.uploader_id)).size); }else render();loadAlbumCovers().catch(console.debug);
+    if(user?.id!==uid)return;mapCache=null;render();loadAlbumCovers().catch(console.debug);
     const batchPhotos=photos.slice(),aid=currentAlbum?.id;
     const alive=()=>run===previewRun&&user?.id===uid&&currentAlbum?.id===aid;
     const updatePreview=p=>{if(!alive())return;const url=p.thumbUrl||p.url;if(!url)return;previewCache.set(uid+':'+p.id,p);const tile=document.getElementById('gallery-photo-'+p.id);const media=tile?.querySelector('img,video');if(media&&media.getAttribute('src')!==url){if(media.tagName==='VIDEO'&&p.thumbUrl)media.poster=p.thumbUrl;else media.src=url;tile.classList.remove('photo-pending');}if(p.id===currentAlbum?.cover_photo_id||(!currentAlbum?.cover_photo_id&&!$('album-cover').style.backgroundImage)){makeCover(currentAlbum);const cover=coverUrl(currentAlbum);const card=[...$('album-tiles').children].find(x=>x.dataset.albumId===aid);if(card&&cover)card.querySelector('.tile-pic').style.backgroundImage='url('+JSON.stringify(cover)+')';}};
@@ -312,7 +312,7 @@ async function downloadBatch(list){
     if(transfer?.cancelled)throw Error(t('הפעולה בוטלה.'));const p=list[i];status(t("מכין חבילה: {0}/{1}",i+1,list.length));
     const dir=zip.folder(p.taken_on);dir.file(p.id.slice(0,8)+'-'+p.file_name,await getBlob(p));
   }
-  if(transfer?.cancelled)throw Error(t('הפעולה בוטלה.'));$('transfer-detail').textContent=t('מכין חבילה');const archive=await zip.generateAsync({type:'blob',compression:'STORE'},m=>{$('transfer-progress').value=m.percent;});if(transfer?.cancelled)throw Error(t('הפעולה בוטלה.'));saveBlob(archive,`mazkeret-${currentAlbum.name.slice(0,50)}.zip`);
+  if(transfer?.cancelled)throw Error(t('הפעולה בוטלה.'));$('transfer-detail').textContent=t('מכין חבילה');const archive=await zip.generateAsync({type:'blob',compression:'STORE'},m=>{$('transfer-progress').value=m.percent;});if(transfer?.cancelled)throw Error(t('הפעולה בוטלה.'));saveBlob(archive,`mazkeret-${(currentAlbum?.name||'photos').slice(0,50)}.zip`);
   status(t("קובץ ZIP מוכן להורדה."));
 }
 let viewerDirection=0,viewerDrag=0;const viewerWarm=new Map();
