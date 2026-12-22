@@ -45,7 +45,8 @@ const dateKey = (d) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'
 const parseDay = (k) => { const [y,m,d] = k.split('-').map(Number); return new Date(y,m-1,d); };
 const labelDay = (k) => parseDay(k).toLocaleDateString(locale(),{day:'numeric',month:'long',year:'numeric'});
 const ok = (r) => { if (r.error) throw r.error; return r.data; };
-const status = (m) => { $('status').textContent = m || ''; };
+let statusTimer;
+const status = (m) => { clearTimeout(statusTimer); const el=$('status'); el.textContent=m||''; if(m)statusTimer=setTimeout(()=>{el.textContent='';},5000); };
 const action = (fn) => async (...args) => { try { await fn(...args); } catch (e) { console.error(e); status(navigator.onLine===false?t("אין חיבור לאינטרנט. התחברו מחדש ונסו שוב."):t("שגיאה: ") + (e?.message || t("פעולה נכשלה"))); } };
 const isPhoto = (p) => p.mime_type?.startsWith('image/');
 let defaultMode='all', mode='all', query='', favorites=new Set(), selecting=false, selectedPhotos=new Set();
