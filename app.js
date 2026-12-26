@@ -239,11 +239,23 @@ async function shareAlbum(rotate=false) {
   if(navigator.clipboard && window.isSecureContext){await navigator.clipboard.writeText(rotate?u.toString():invitation);status(t("קישור ההזמנה הועתק!"));}
   else prompt(t("העתיקו את הקישור הזה"),rotate?u.toString():invitation);
 }
+const photoPlaceCache=new Map();
+async function photoPlaceName(lat,lng){
+  const lang=language,key=[lang,lat.toFixed(3),lng.toFixed(3)].join(':');
+  if(photoPlaceCache.has(key))return photoPlaceCache.get(key);
+  const job=(async()=>{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),3500);try{
+    const url=new URL('https://photon.komoot.io/reverse');url.searchParams.set('lat',lat.toFixed(3));url.searchParams.set('lon',lng.toFixed(3));url.searchParams.set('limit','1');url.searchParams.set('lang',lang==='fr'?'fr':'en');
+    const res=await fetch(url,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});if(!res.ok)return '';const p=(await res.json()).features?.[0]?.properties;if(!p)return '';
+    let country=p.country;try{if(p.countrycode)country=new Intl.DisplayNames([lang],{type:'region'}).of(p.countrycode.toUpperCase())||country;}catch{}
+    return [...new Set([p.city||p.locality||p.district||p.county||p.name,p.state,country].filter(Boolean))].join(', ').slice(0,200);
+  }catch{return '';}finally{clearTimeout(timer);}})();
+  if(photoPlaceCache.size>=500)photoPlaceCache.clear();photoPlaceCache.set(key,job);const label=await job;if(!label)photoPlaceCache.delete(key);return label;
+}
 async function inferredPhotoMetadata(file,readGPS=true){
   let date=null,location=null;
   if(mimeFor(file).startsWith('image/')){
     try{await loadLibrary('exifr');const md=await window.exifr.parse(file,{pick:['DateTimeOriginal','CreateDate'],tiff:true,exif:true});const d=md?.DateTimeOriginal||md?.CreateDate;if(d instanceof Date&&!Number.isNaN(d.getTime()))date=dateKey(d);}catch(e){console.debug('EXIF date unavailable',e);}
-    if(readGPS)try{const gps=await window.exifr.gps(file);const lat=gps?.latitude,lng=gps?.longitude;if(Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180)location={lat,lng,label:lat.toFixed(5)+', '+lng.toFixed(5)};}catch(e){console.debug('EXIF GPS unavailable',e);}
+    if(readGPS)try{const gps=await window.exifr.gps(file);const lat=gps?.latitude,lng=gps?.longitude;if(Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180)location={lat,lng,label:await photoPlaceName(lat,lng)||t('מיקום מהתמונה')};}catch(e){console.debug('EXIF GPS unavailable',e);}
   }
   return {date:date||dateKey(new Date(file.lastModified||Date.now())),location};
 }
