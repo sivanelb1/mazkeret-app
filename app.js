@@ -296,7 +296,7 @@ async function uploadBatch(files,metadata={},queue=null){
   let uploaded=0,warning=0,failed=0,duplicates=0;
   const albumId=currentAlbum.id,uid=user.id,batchId=queue?(queue.batchId||=crypto.randomUUID()):crypto.randomUUID();
   const candidates=new Set();const signature=(name,size,mime)=>JSON.stringify([name,size,mime]);
-  for(let offset=0;;offset+=500){const rows=ok(await client.from('photos').select('file_name,file_size,mime_type').eq('album_id',albumId).order('id').range(offset,offset+499));for(const p of rows)candidates.add(signature(p.file_name,p.file_size,p.mime_type));if(rows.length<500)break;if(transfer?.cancelled||user?.id!==uid)return;}
+  const names=[...new Set(files.map(f=>f.name))];for(let i=0;i<names.length;i+=20){const chunk=names.slice(i,i+20);for(let offset=0;;offset+=500){const rows=ok(await client.from('photos').select('file_name,file_size,mime_type').eq('album_id',albumId).in('file_name',chunk).order('id').range(offset,offset+499));for(const p of rows)candidates.add(signature(p.file_name,p.file_size,p.mime_type));if(transfer?.cancelled||user?.id!==uid)return;if(rows.length<500)break;}}
   const duplicateLabel=(he,en)=>dictionaries[he]?t(he):language==='he'?he:en;
   const queueItems=queue?[...queue.items]:[];let fileIndex=0,stopped=false,queueWrite=Promise.resolve();const persist=()=>{queueWrite=queueWrite.then(()=>queue.items.length?writeQueue(queue):clearQueue(queue.uid));return queueWrite;};const complete=async item=>{if(!queue||!item)return;queue.items=queue.items.filter(x=>x.id!==item.id);await persist();};const jobs=[];
   for(const f of files){
