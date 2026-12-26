@@ -289,12 +289,14 @@ async function waitForUploadConnection(delay,uid){
   window.addEventListener('online',check);window.addEventListener('offline',check);signal?.addEventListener('abort',abort,{once:true});check();
  });
 }
-async function uploadWithRetry(p,kind,file){
+async function uploadWithRetry(p,kind,file,checkFirst=false){
  const uid=user.id;let last;
  for(let attempt=0;attempt<3;attempt++){
  if(transfer?.cancelled||user?.id!==uid)throw Error(t('הפעולה בוטלה.'));
+ if(!attempt&&navigator.onLine===false){status(t("ממתין לחיבור ומנסה שוב…"));await waitForUploadConnection(0,uid);}
  if(attempt){status(t("ממתין לחיבור ומנסה שוב…"));await waitForUploadConnection(attempt*2000,uid);if(transfer?.cancelled||user?.id!==uid)throw Error('cancelled');
  try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
+ if(!attempt&&checkFirst){try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
  try{return await r2('upload',p,kind,file);}catch(e){last=e;if([400,401,403,404,413,429].includes(e.httpStatus))throw e;}
  }
  try{if(user?.id===uid&&(await r2('upload_status',p,kind)).state==='ready')return {ok:true};}catch{}
@@ -306,6 +308,7 @@ async function uploadBatch(files,metadata={},queue=null){
   let uploaded=0,warning=0,failed=0,duplicates=0;
   const albumId=currentAlbum.id,uid=user.id,batchId=queue?(queue.batchId||=crypto.randomUUID()):crypto.randomUUID();
   const candidates=new Set();const signature=(name,size,mime)=>JSON.stringify([name,size,mime]);
+  if(navigator.onLine===false){status(t("ממתין לחיבור ומנסה שוב…"));await waitForUploadConnection(0,uid);}
   const names=[...new Set(files.map(f=>f.name))];for(let i=0;i<names.length;i+=20){const chunk=names.slice(i,i+20);for(let offset=0;;offset+=500){const rows=ok(await client.from('photos').select('file_name,file_size,mime_type').eq('album_id',albumId).in('file_name',chunk).order('id').range(offset,offset+499));for(const p of rows)candidates.add(signature(p.file_name,p.file_size,p.mime_type));if(transfer?.cancelled||user?.id!==uid)return;if(rows.length<500)break;}}
   const duplicateLabel=(he,en)=>dictionaries[he]?t(he):language==='he'?he:en;
   const queueItems=queue?[...queue.items]:[];let fileIndex=0,stopped=false,queueWrite=Promise.resolve();const persist=()=>{queueWrite=queueWrite.then(()=>queue.items.length?writeQueue(queue):clearQueue(queue.uid));return queueWrite;};const complete=async item=>{if(!queue||!item)return;queue.items=queue.items.filter(x=>x.id!==item.id);await persist();};const jobs=[];
@@ -325,9 +328,9 @@ async function uploadBatch(files,metadata={},queue=null){
     // Metadata must exist before the server can authorize an upload.
     p.thumbnail_path=small?path+'.thumb.jpg':null;
     let result;try{if(item){item.started=true;await persist();const existing=ok(await client.from('photos').select('id').eq('id',id).maybeSingle());if(!existing)ok(await client.from('photos').insert(p));}else ok(await client.from('photos').insert(p));}catch(e){failed++;console.warn('Photo metadata unavailable',e);stopped=true;return;}
-    try{if(item&&(await r2('upload_status',p,'original')).state==='ready')result={ok:true};else result=await uploadWithRetry(p,'original',new File([f],f.name,{type:mime}));}catch(e){failed++;if(queue){stopped=true;return;}try{ok(await client.rpc('mazkeret_delete_photo',{p:p.id}));}catch(cleanupError){console.warn('Upload cleanup requires verification',cleanupError);stopped=true;return;}if(transfer?.cancelled||navigator.onLine===false||e.httpStatus===413||e.httpStatus===401||e.httpStatus===403||e.httpStatus===409)stopped=true;return;}
+    try{result=await uploadWithRetry(p,'original',f.type===mime?f:new File([f],f.name,{type:mime}),!!item);}catch(e){failed++;if(queue){stopped=true;return;}try{ok(await client.rpc('mazkeret_delete_photo',{p:p.id}));}catch(cleanupError){console.warn('Upload cleanup requires verification',cleanupError);stopped=true;return;}if(transfer?.cancelled||navigator.onLine===false||e.httpStatus===413||e.httpStatus===401||e.httpStatus===403||e.httpStatus===409)stopped=true;return;}
     warning=Math.max(warning,result.warning||0);uploaded++;candidates.add(sig);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}
-    if(small&&user?.id===uid){if(transfer?.cancelled&&queue)return;try{if(!transfer?.cancelled){const thumb=await uploadWithRetry(p,'thumbnail',small);warning=Math.max(warning,thumb.warning||0);}}catch(e){console.warn('Thumbnail unavailable');if(queue){failed++;stopped=true;return;}}}
+    if(small&&user?.id===uid){if(transfer?.cancelled&&queue)return;try{if(!transfer?.cancelled){const thumb=await uploadWithRetry(p,'thumbnail',small,!!item);warning=Math.max(warning,thumb.warning||0);}}catch(e){console.warn('Thumbnail unavailable');if(queue){failed++;stopped=true;return;}}}
     await complete(item);
   };let next=0;const worker=async()=>{while(!stopped&&!transfer?.cancelled&&user?.id===uid&&currentAlbum?.id===albumId&&next<jobs.length){const job=jobs[next++];try{await run(job);}catch(e){failed++;stopped=true;console.warn('Upload worker failed',e);}}};await Promise.all(Array.from({length:Math.min(navigator.connection?.saveData||['slow-2g','2g'].includes(navigator.connection?.effectiveType)?1:navigator.connection?.effectiveType==='3g'?2:3,jobs.length)},worker));
   if(user?.id!==uid)return;await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(duplicates?' · '+duplicateLabel('כפילויות שדולגו: ','Possible duplicates skipped: ')+duplicates:'')+(failed||transfer?.cancelled?' · '+t('הועלו {0} מתוך {1}',uploaded,files.length)+' · '+t(transfer?.cancelled?'הפעולה בוטלה.':'פעולה נכשלה'):'')+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
