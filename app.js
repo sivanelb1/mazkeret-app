@@ -279,11 +279,21 @@ const clearQueue=uid=>queueOp('readwrite',s=>s.delete(uid));
 async function runQueued(q){if(user?.id!==q.uid)return;const album=albums.find(a=>a.id===q.albumId);if(!album)throw Error(queueLabel('האלבום אינו זמין','Album unavailable'));currentAlbum=album;selectedDay=null;await withTransfer('מעלה זיכרונות',q.items.length,q.items.reduce((n,x)=>n+x.file.size,0),()=>uploadBatch(q.items.map(x=>x.file),q.metadata,q));}
 async function resumeQueue(){if(!user||transfer)return false;const uid=user.id;let q;try{q=await readQueue(uid);}catch{return false;}if(user?.id!==uid)return true;if(!q?.items.length)return false;if(confirm(queueLabel('נשארו העלאות במכשיר. להמשיך אותן?','Pending uploads on this device. Resume?')+' ('+q.items.length+')')){await runQueued(q);return true;}if(confirm(queueLabel('להסיר את תור ההעלאות המקומי? תמונות שכבר הועלו לא יימחקו.','Discard local queue? Already uploaded photos will remain.'))){await clearQueue(q.uid);return false;}return true;}
 async function uploadFiles(files,metadata={}){if(!user||!currentAlbum||!files.length)return;if(await resumeQueue())return;const q={uid:user.id,albumId:currentAlbum.id,batchId:crypto.randomUUID(),metadata:{...metadata,date:metadata.date||selectedDay||''},items:files.map(file=>({id:crypto.randomUUID(),file}))};if(confirm(queueLabel('לשמור זמנית את הקבצים במכשיר כדי להמשיך העלאה לאחר סגירת האפליקציה? מומלץ רק במכשיר פרטי.','Temporarily keep files on this device to resume after closing? Only recommended on a private device.'))){try{await writeQueue(q);}catch{status(queueLabel('לא ניתן לשמור תור מקומי. ההעלאה תמשיך כרגיל.','Local queue unavailable. Uploading normally.'));return withTransfer('מעלה זיכרונות',files.length,files.reduce((n,f)=>n+f.size,0),()=>uploadBatch(files,metadata));}return runQueued(q);}return withTransfer('מעלה זיכרונות',files.length,files.reduce((n,f)=>n+f.size,0),()=>uploadBatch(files,metadata));}
+async function waitForUploadConnection(delay,uid){
+ const signal=transfer?.controller.signal;
+ await new Promise((resolve,reject)=>{
+  let timer;
+  const cleanup=()=>{clearTimeout(timer);window.removeEventListener('online',check);window.removeEventListener('offline',check);signal?.removeEventListener('abort',abort);};
+  const abort=()=>{cleanup();reject(Error(t('הפעולה בוטלה.')));};
+  const check=()=>{clearTimeout(timer);if(signal?.aborted||user?.id!==uid)return abort();if(navigator.onLine!==false)timer=setTimeout(()=>{if(navigator.onLine===false)return check();cleanup();resolve();},delay);};
+  window.addEventListener('online',check);window.addEventListener('offline',check);signal?.addEventListener('abort',abort,{once:true});check();
+ });
+}
 async function uploadWithRetry(p,kind,file){
  const uid=user.id;let last;
  for(let attempt=0;attempt<3;attempt++){
  if(transfer?.cancelled||user?.id!==uid)throw Error(t('הפעולה בוטלה.'));
- if(attempt){status(t("ממתין לחיבור ומנסה שוב…"));await new Promise(r=>setTimeout(r,attempt*2000));if(transfer?.cancelled||user?.id!==uid)throw Error('cancelled');
+ if(attempt){status(t("ממתין לחיבור ומנסה שוב…"));await waitForUploadConnection(attempt*2000,uid);if(transfer?.cancelled||user?.id!==uid)throw Error('cancelled');
  try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
  try{return await r2('upload',p,kind,file);}catch(e){last=e;if([400,401,403,404,413,429].includes(e.httpStatus))throw e;}
  }
@@ -302,7 +312,7 @@ async function uploadBatch(files,metadata={},queue=null){
   for(const f of files){
     const item=queueItems[fileIndex++];if(transfer?.cancelled)break;
     const mime=mimeFor(f);
-    if(!allowed.has(mime)||f.size>50000000||!f.size){status(t("דילגתי על {0}: פורמט לא נתמך או מעל 50MB",f.name));await complete(item);continue;}
+    if(!allowed.has(mime)||f.size>50000000||!f.size){status(t("דילגתי על {0}: פורמט לא נתמך או מעל 50MB",f.name));await complete(item);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}continue;}
     if(user?.id!==uid||currentAlbum?.id!==albumId)break;
     const sig=signature(f.name,f.size,mime);
     if(!item?.started&&candidates.has(sig)&&!confirm(duplicateLabel('ייתכן שהקובץ כבר נמצא באלבום: ','This file may already be in the album: ')+f.name+'\n'+duplicateLabel('להעלות בכל זאת?','Upload anyway?'))){duplicates++;await complete(item);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}continue;}
@@ -319,7 +329,7 @@ async function uploadBatch(files,metadata={},queue=null){
     warning=Math.max(warning,result.warning||0);uploaded++;candidates.add(sig);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}
     if(small&&!transfer?.cancelled&&user?.id===uid)try{const thumb=await uploadWithRetry(p,'thumbnail',small);warning=Math.max(warning,thumb.warning||0);}catch(e){console.warn('Thumbnail unavailable');}
     await complete(item);
-  };let next=0;const worker=async()=>{while(!stopped&&!transfer?.cancelled&&user?.id===uid&&currentAlbum?.id===albumId&&next<jobs.length){const job=jobs[next++];try{await run(job);}catch(e){failed++;stopped=true;console.warn('Upload worker failed',e);}}};await Promise.all(Array.from({length:Math.min(navigator.connection?.saveData?1:3,jobs.length)},worker));
+  };let next=0;const worker=async()=>{while(!stopped&&!transfer?.cancelled&&user?.id===uid&&currentAlbum?.id===albumId&&next<jobs.length){const job=jobs[next++];try{await run(job);}catch(e){failed++;stopped=true;console.warn('Upload worker failed',e);}}};await Promise.all(Array.from({length:Math.min(navigator.connection?.saveData||['slow-2g','2g'].includes(navigator.connection?.effectiveType)?1:navigator.connection?.effectiveType==='3g'?2:3,jobs.length)},worker));
   if(user?.id!==uid)return;await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(duplicates?' · '+duplicateLabel('כפילויות שדולגו: ','Possible duplicates skipped: ')+duplicates:'')+(failed||transfer?.cancelled?' · '+t('הועלו {0} מתוך {1}',uploaded,files.length)+' · '+t(transfer?.cancelled?'הפעולה בוטלה.':'פעולה נכשלה'):'')+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
 }
 async function getBlob(p){let blob;if(!isR2(p)){blob=ok(await client.storage.from(BUCKET).download(p.storage_path));}else{const response=await fetch(await r2Url(p),{signal:transfer?.controller.signal});if(!response.ok)throw Error(t('פעולה נכשלה'));if(response.body&&transfer){const reader=response.body.getReader(),chunks=[];let n=0;while(true){const {done,value}=await reader.read();if(done)break;chunks.push(value);n+=value.length;updateTransfer(n);}blob=new Blob(chunks,{type:p.mime_type});}else blob=await response.blob();}if(transfer){transfer.done++;transfer.bytes+=blob.size;updateTransfer();}return blob;}
