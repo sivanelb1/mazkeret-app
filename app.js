@@ -315,24 +315,24 @@ async function uploadBatch(files,metadata={},queue=null){
   const duplicateLabel=(he,en)=>dictionaries[he]?t(he):language==='he'?he:en;
   const queueItems=queue?[...queue.items]:[];let fileIndex=0,stopped=false,queueWrite=Promise.resolve();const persist=()=>{queueWrite=queueWrite.then(()=>queue.items.length?writeQueue(queue):clearQueue(queue.uid));return queueWrite;};const complete=async item=>{if(!queue||!item)return;queue.items=queue.items.filter(x=>x.id!==item.id);await persist();};const jobs=[];
   for(const f of files){
-    const item=queueItems[fileIndex++];if(transfer?.cancelled)break;
+    const item=queueItems[fileIndex++],wasStarted=!!item?.started;if(transfer?.cancelled)break;
     const mime=mimeFor(f);
     if(!allowed.has(mime)||f.size>50000000||!f.size){status(t("דילגתי על {0}: פורמט לא נתמך או מעל 50MB",f.name));await complete(item);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}continue;}
     if(user?.id!==uid||currentAlbum?.id!==albumId)break;
     const sig=signature(f.name,f.size,mime);
     if(!item?.started&&candidates.has(sig)&&!confirm(duplicateLabel('ייתכן שהקובץ כבר נמצא באלבום: ','This file may already be in the album: ')+f.name+'\n'+duplicateLabel('להעלות בכל זאת?','Upload anyway?'))){duplicates++;await complete(item);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}continue;}
-    candidates.add(sig);jobs.push({f,item,mime,sig});
+    candidates.add(sig);jobs.push({f,item,mime,sig,wasStarted});
   }
-  const run=async({f,item,mime,sig})=>{
+  const run=async({f,item,mime,sig,wasStarted})=>{
     const id=item?.id||crypto.randomUUID(),path=`${albumId}/${uid}/${id}.r2`;const [inferred,small]=await Promise.all([inferredPhotoMetadata(f,!metadata.location&&metadata.autoGPS!==false),thumbnail(f)]);const taken_on=metadata.date||inferred.date;if(transfer?.cancelled||user?.id!==uid||currentAlbum?.id!==albumId)return;
     const p={id,album_id:albumId,uploader_id:uid,upload_batch_id:batchId,storage_path:path,file_name:f.name,mime_type:mime,file_size:f.size,taken_on};if(metadata.event)p.event_name=metadata.event;if(metadata.people?.length)p.people=metadata.people;const loc=metadata.location||inferred.location;if(loc){p.place=loc.label;p.latitude=loc.lat;p.longitude=loc.lng;}
     status(t("מעלה {0}/{1}: {2}",uploaded+1,files.length,f.name));
     // Metadata must exist before the server can authorize an upload.
     p.thumbnail_path=small?path+'.thumb.jpg':null;
-    let result;try{if(item){item.started=true;await persist();const existing=ok(await client.from('photos').select('id').eq('id',id).maybeSingle());if(!existing)ok(await client.from('photos').insert(p));}else ok(await client.from('photos').insert(p));}catch(e){failed++;console.warn('Photo metadata unavailable',e);stopped=true;return;}
-    try{result=await uploadWithRetry(p,'original',f.type===mime?f:new File([f],f.name,{type:mime}),!!item);}catch(e){failed++;if(queue){stopped=true;return;}try{ok(await client.rpc('mazkeret_delete_photo',{p:p.id}));}catch(cleanupError){console.warn('Upload cleanup requires verification',cleanupError);stopped=true;return;}if(transfer?.cancelled||navigator.onLine===false||e.httpStatus===413||e.httpStatus===401||e.httpStatus===403||e.httpStatus===409)stopped=true;return;}
+    let result;try{if(item){item.started=true;await persist();const existing=wasStarted?ok(await client.from('photos').select('id').eq('id',id).maybeSingle()):null;if(!existing)ok(await client.from('photos').insert(p));}else ok(await client.from('photos').insert(p));}catch(e){failed++;console.warn('Photo metadata unavailable',e);stopped=true;return;}
+    try{result=await uploadWithRetry(p,'original',f.type===mime?f:new File([f],f.name,{type:mime}),wasStarted);}catch(e){failed++;if(queue){stopped=true;return;}try{ok(await client.rpc('mazkeret_delete_photo',{p:p.id}));}catch(cleanupError){console.warn('Upload cleanup requires verification',cleanupError);stopped=true;return;}if(transfer?.cancelled||navigator.onLine===false||e.httpStatus===413||e.httpStatus===401||e.httpStatus===403||e.httpStatus===409)stopped=true;return;}
     warning=Math.max(warning,result.warning||0);uploaded++;candidates.add(sig);if(transfer){transfer.done++;transfer.bytes+=f.size;updateTransfer();}
-    if(small&&user?.id===uid){if(transfer?.cancelled&&queue)return;try{if(!transfer?.cancelled){const thumb=await uploadWithRetry(p,'thumbnail',small,!!item);warning=Math.max(warning,thumb.warning||0);}}catch(e){console.warn('Thumbnail unavailable');if(queue){failed++;stopped=true;return;}}}
+    if(small&&user?.id===uid){if(transfer?.cancelled&&queue)return;try{if(!transfer?.cancelled){const thumb=await uploadWithRetry(p,'thumbnail',small,wasStarted);warning=Math.max(warning,thumb.warning||0);}}catch(e){console.warn('Thumbnail unavailable');if(queue){failed++;stopped=true;return;}}}
     await complete(item);
   };let next=0;const worker=async()=>{while(!stopped&&!transfer?.cancelled&&user?.id===uid&&currentAlbum?.id===albumId&&next<jobs.length){const job=jobs[next++];try{await run(job);}catch(e){failed++;stopped=true;console.warn('Upload worker failed',e);}}};await Promise.all(Array.from({length:Math.min(navigator.connection?.saveData||['slow-2g','2g'].includes(navigator.connection?.effectiveType)?1:navigator.connection?.effectiveType==='3g'?2:3,jobs.length)},worker));
   if(user?.id!==uid)return;await refresh();status(t("הועלו {0} קבצים בהצלחה.",uploaded)+(duplicates?' · '+duplicateLabel('כפילויות שדולגו: ','Possible duplicates skipped: ')+duplicates:'')+(failed||transfer?.cancelled?' · '+t('הועלו {0} מתוך {1}',uploaded,files.length)+' · '+t(transfer?.cancelled?'הפעולה בוטלה.':'פעולה נכשלה'):'')+(warning?' · '+t('האחסון מתקרב למגבלה: {0}GB',warning):''));
