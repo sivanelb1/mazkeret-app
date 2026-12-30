@@ -1,4 +1,4 @@
-const OFFLINE_CACHE='mazkeret-offline-shell-v7';const offlineURL=()=>new URL('offline.html',self.registration.scope).href;
+const OFFLINE_CACHE='mazkeret-offline-shell-v8';const offlineURL=()=>new URL('offline.html',self.registration.scope).href;
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(OFFLINE_CACHE);await c.add(new Request(offlineURL(),{cache:'reload'}));await self.skipWaiting();})()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const key of await caches.keys())if(key.startsWith('mazkeret-offline-shell-')&&key!==OFFLINE_CACHE)await caches.delete(key);await self.clients.claim();})()));
 self.addEventListener('fetch',e=>{const u=new URL(e.request.url),scope=new URL(self.registration.scope);if(e.request.method==='GET'&&e.request.mode==='navigate'&&u.origin===scope.origin&&u.pathname.startsWith(scope.pathname)){e.respondWith(fetch(e.request,{cache:'no-store'}).catch(async()=>await (await caches.open(OFFLINE_CACHE)).match(offlineURL())||Response.error()));}});
