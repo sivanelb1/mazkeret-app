@@ -29,7 +29,7 @@ function applyLanguage(){
  $('prev-month').textContent=document.documentElement.dir==='rtl'?'❯':'❮';$('next-month').textContent=document.documentElement.dir==='rtl'?'❮':'❯';
 }
 
-const offlineBanner=node('div',undefined,'offline-banner');offlineBanner.setAttribute('role','status');offlineBanner.hidden=true;document.body.prepend(offlineBanner);function syncConnection(){offlineBanner.textContent=t("אין חיבור לאינטרנט. התחברו מחדש ונסו שוב.");offlineBanner.hidden=navigator.onLine!==false;}window.addEventListener('offline',syncConnection);window.addEventListener('online',syncConnection);syncConnection();
+const offlineBanner=node('div',undefined,'offline-banner');offlineBanner.setAttribute('role','status');offlineBanner.hidden=true;document.body.prepend(offlineBanner);function syncConnection(){offlineBanner.replaceChildren(document.createTextNode(t("אין חיבור לאינטרנט. התחברו מחדש ונסו שוב.")+' '));const link=document.createElement('a');link.href='./offline.html';link.textContent=offlineLabels[language][2];link.style.cssText='color:inherit;text-decoration:underline;font-weight:600';offlineBanner.append(link);offlineBanner.hidden=navigator.onLine!==false;}window.addEventListener('offline',syncConnection);window.addEventListener('online',syncConnection);syncConnection();
 const config = window.MAZKERET_CONFIG || {};
 let client = null, user = null, albums = [], currentAlbum = null, photos = [], selectedDay = null, viewing = null;
 let month = new Date(new Date().getFullYear(), new Date().getMonth(), 1), loading = false;
@@ -224,7 +224,7 @@ async function session(loginLanguage=null) {
   const pref=await client.from('mazkeret_preferences').select('*').eq('user_id',user.id).maybeSingle();ok(pref);const firstProfile=!pref.data?.profile_intro_seen;const tourUid=user.id;window.mazkeretTour={uid:tourUid,pending:!pref.data?.tour_seen,claim:async()=>{if(user?.id!==tourUid)return false;const result=await client.from('mazkeret_preferences').upsert({user_id:tourUid,tour_seen:true});ok(result);return user?.id===tourUid;}};
   avatarData=pref.data?.avatar_data||null;renderAvatar();if(pref.data){defaultMode=pref.data.view_mode||'all';mode=defaultMode; $('view-mode').value=mode; language=loginLanguage|| (locales[pref.data.language]?pref.data.language:language);}
   if(loginLanguage){language=loginLanguage;await savePreference();}try{localStorage.setItem('mazkeret-language',language)}catch{}applyLanguage();
-  await refresh();loadNotifications().catch(console.debug);setTimeout(()=>openFriendLink().catch(console.warn),500);if(!localStorage.getItem('mazkeret-push-choice:'+user.id)){openPushSettings(true);}else if(localStorage.getItem('mazkeret-push-choice:'+user.id)==='yes'){restorePush(user.id).catch(console.warn);}if(firstProfile&&user){await loadOwnHandle();$('default-view').value=defaultMode;profileIntroUser=user.id;$('profile-intro').hidden=false;if(!$('profile-dialog').open&&!$('push-settings').open)$('profile-dialog').showModal();}await openSwapInvitation();
+  await refresh();setTimeout(()=>void resumeOfflineOnConnect(),0);loadNotifications().catch(console.debug);setTimeout(()=>openFriendLink().catch(console.warn),500);if(!localStorage.getItem('mazkeret-push-choice:'+user.id)){openPushSettings(true);}else if(localStorage.getItem('mazkeret-push-choice:'+user.id)==='yes'){restorePush(user.id).catch(console.warn);}if(firstProfile&&user){await loadOwnHandle();$('default-view').value=defaultMode;profileIntroUser=user.id;$('profile-intro').hidden=false;if(!$('profile-dialog').open&&!$('push-settings').open)$('profile-dialog').showModal();}await openSwapInvitation();
 }
 async function addAlbum() {
   const n=prompt(t("איך קוראים לטיול שלכם?"));if(!n?.trim())return;
@@ -674,7 +674,7 @@ if(!config.url?.startsWith('https://') || !config.key || config.key.startsWith('
 } else {
   client = supabase.createClient(config.url,config.key,{auth:{storageKey:'mazkeret-app-auth-v1'}});
 
-  session().catch(e=>{console.error(e);document.body.classList.remove('auth-checking');$('login-panel').hidden=!!user;status(t('שגיאה: ')+(e?.message||t('פעולה נכשלה')));});
+  session().catch(e=>{if(navigator.onLine===false){location.replace('./offline.html');return;}console.error(e);document.body.classList.remove('auth-checking');$('login-panel').hidden=!!user;status(t('שגיאה: ')+(e?.message||t('פעולה נכשלה')));});
   setInterval(()=>{if(backgroundReady() && $('viewer').hidden && !document.querySelector('dialog[open]'))checkAlbumChanges().catch(console.debug);},90000);
 }
 
