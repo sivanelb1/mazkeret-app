@@ -465,10 +465,13 @@ authSubmit('email-form',"שולח קוד…",async()=>{
   pendingEmail=email;$('otp').value='';$('code-message').textContent=t("קוד כניסה נשלח לכתובת {0}. בדקו גם את תיקיית הספאם.",email);
   $('code-dialog').showModal();$('otp').focus();
 });
+const normalizeOtp=value=>String(value).replace(/[\s\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g,'').replace(/[٠-٩۰-۹]/g,c=>String(c.charCodeAt(0)-(c.charCodeAt(0)>=1776?1776:1632)));
+$('otp').addEventListener('paste',e=>{const value=e.clipboardData?.getData('text');if(value==null)return;e.preventDefault();$('otp').value=normalizeOtp(value);});
+$('otp').addEventListener('input',()=>{$('otp').value=normalizeOtp($('otp').value);});
 authSubmit('code-form',"מאמת קוד…",async()=>{
   if(resendBusy)return;
   if(!pendingEmail)throw Error(t("שלחו קוד תחילה"));
-  ok(await client.auth.verifyOtp({email:pendingEmail,token:$('otp').value.trim(),type:'email'}));
+  ok(await client.auth.verifyOtp({email:pendingEmail,token:normalizeOtp($('otp').value),type:'email'}));
   $('code-dialog').close();$('otp').value='';pendingEmail='';resendAt=0;updateResend();await session(language);status(t("התחברת בהצלחה!"));
 });
 $('logout').addEventListener('click',action(async()=>{if(transfer||offlineManual||offlineQueueBusy)throw Error(t('פעולה מתבצעת'));const uid=user?.id;if(uid){let q;try{q=await readQueue(uid);}catch{}if(q?.items.length&&!confirm(queueLabel('התנתקות תסיר את תור ההעלאות המקומי. קבצים שכבר הועלו יישארו. להמשיך?','Signing out clears pending local uploads. Already uploaded files remain. Continue?')))return;try{await clearQueue(uid);}catch(e){if(q?.items.length)throw e;}}if($('share-ready').open)$('share-ready').close();try{await disablePush(false);}catch(e){console.warn('Push cleanup unavailable',e);}albumCoverCache.clear();coverRun++;clearCoverDisk();clearTimeout(offlineTimer);try{localStorage.removeItem(autoOfflineKey(uid))}catch{}await offlineFlight;await offlineClear();ok(await client.auth.signOut());location.reload();}));
