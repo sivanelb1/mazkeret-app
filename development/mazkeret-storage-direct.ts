@@ -90,9 +90,10 @@ Deno.serve(async req=>{
  if(!existing){const reservation=await db.rpc("r2_reserve",{k:Key,p:id,a:p.album_id,u:user.id,b:bytes,t:kind});if(reservation.error)return reply({error:"reservation failed"},409);used=reservation.data;}
  const {data:reserved,error:re}=await db.from("r2_objects").select("created_at,state").eq("object_key",Key).maybeSingle();
  if(re||reserved?.state!=="reserved")return reply({error:"reservation unavailable"},409);
- const expiresIn=Math.min(120,Math.floor((Date.parse(reserved.created_at)+120000-Date.now())/1000)-2);
+ const signingDate=new Date();
+ const expiresIn=Math.min(120,Math.floor((Date.parse(reserved.created_at)+120000-signingDate.getTime())/1000)-2);
  if(!Number.isFinite(expiresIn)||expiresIn<5)return reply({error:"reservation expired"},409);
- const url=await getSignedUrl(s3,new PutObjectCommand({Bucket,Key,ContentType:type,ContentLength:bytes,IfNoneMatch:"*"}),{expiresIn,signableHeaders:new Set(["content-type","content-length","if-none-match"])});
+ const url=await getSignedUrl(s3,new PutObjectCommand({Bucket,Key,ContentType:type,ContentLength:bytes,IfNoneMatch:"*"}),{expiresIn,signingDate,signableHeaders:new Set(["content-type","content-length","if-none-match"])});
  const headers=new URL(url).searchParams.get("X-Amz-SignedHeaders")?.split(";")||[];
  if(!["content-type","content-length","if-none-match"].every(h=>headers.includes(h)))return reply({error:"unsafe signature"},503);
  return reply({url,used,expiresIn});
@@ -103,8 +104,10 @@ Deno.serve(async req=>{
  if(obj.state!=="reserved"||!obj.object_key.startsWith("photos/"+p.album_id+"/"+id+"/direct-"))return reply({error:"invalid state"},409);
  const head=await s3.send(new HeadObjectCommand({Bucket,Key:obj.object_key}));
  if(head.ContentLength!==Number(obj.bytes))return reply({error:"size mismatch"},409);
+ if(kind==="original"?head.ContentType!==p.mime_type:!/^image\/(jpeg|png|webp|gif|heic|heif|avif)$/.test(head.ContentType||""))return reply({error:"type mismatch"},409);
  const {data:updated,error:ue}=await db.from("r2_objects").update({state:"ready"}).eq("object_key",obj.object_key).eq("state","reserved").select("object_key").maybeSingle();
- if(ue||!updated)return reply({error:"finalization conflict"},409);
+ if(ue)return reply({error:"finalization conflict"},409);
+ if(!updated){const {data:current,error:ce}=await db.from("r2_objects").select("state").eq("object_key",obj.object_key).maybeSingle();if(ce||current?.state!=="ready")return reply({error:"finalization conflict"},409);}
  return reply({ok:true});
  }
  if(body.action==="upload_status"){
