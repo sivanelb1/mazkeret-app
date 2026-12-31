@@ -1,0 +1,21 @@
+-- Draft only: durable ledger for server-side promotion of direct uploads.
+-- Apply only after integrating the worker and reviewing all cleanup paths.
+begin;
+create table private.direct_upload_promotions (
+  staging_key text primary key,
+  final_key text not null unique,
+  photo_id uuid not null,
+  album_id uuid not null,
+  uploader_id uuid not null,
+  bytes bigint not null check (bytes between 1 and 50000000),
+  mime_type text not null,
+  state text not null default 'pending' check (state in ('pending','committed','discarded')),
+  created_at timestamptz not null default now(),
+  check (staging_key like 'direct-staging/%'),
+  check (final_key like 'photos/%'),
+  check (staging_key <> final_key)
+);
+alter table private.direct_upload_promotions enable row level security;
+revoke all on private.direct_upload_promotions from public, anon, authenticated;
+-- No cascading foreign keys: the cleanup ledger must survive photo/account deletion.
+commit;
