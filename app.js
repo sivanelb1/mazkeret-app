@@ -313,6 +313,7 @@ async function directUpload(p,kind,file){
  active();
  const prepared=await r2('direct_prepare',p,kind,null,{bytes:file.size,type:file.type});
  active();
+ if(prepared.ready)return {ok:true};
  const url=new URL(prepared.url);
  if(url.protocol!=='https:'||!url.hostname.endsWith('.r2.cloudflarestorage.com'))throw Error('Invalid storage endpoint');
  let response;try{response=await uploadRequest(url.href,{'Content-Type':file.type,'If-None-Match':'*'},file,file.size,kind,'PUT');}catch(e){active();try{return await r2('direct_finish',p,kind);}catch{throw e;}}
