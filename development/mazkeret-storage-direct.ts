@@ -133,6 +133,7 @@ Deno.serve(async req=>{
  const {data:a}=await db.from("albums").select("owner_id").eq("id",p.album_id).maybeSingle();
  if(p.uploader_id!==user.id&&a?.owner_id!==user.id)return reply({error:"forbidden"},403);
  if(obj.state==="reserved")return reply({error:"upload pending"},409);
+ if(obj.object_key.split("/").at(-1)?.startsWith("direct-")&&Date.now()<Date.parse(obj.created_at)+3600000)return reply({error:"upload cleanup pending"},409);
  const {error:e}=await db.from("r2_objects").update({state:"deleting"}).eq("object_key",obj.object_key);if(e)return reply({error:"delete failed"},500);
  await s3.send(new DeleteObjectCommand({Bucket,Key:obj.object_key}));
  const {error:d}=await db.from("r2_objects").delete().eq("object_key",obj.object_key);if(d)return reply({error:"cleanup pending"},500);
