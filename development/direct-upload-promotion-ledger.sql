@@ -13,6 +13,8 @@ create table private.direct_upload_promotions (
   created_at timestamptz not null default now(),
   claim_token uuid,
   claimed_at timestamptz,
+  uncertain_at timestamptz,
+  check (uncertain_at is null or claim_token is not null),
   check ((claim_token is null) = (claimed_at is null)),
   check (staging_key like 'direct-staging/%'),
   check (final_key like 'photos/%'),
@@ -35,10 +37,21 @@ create function private.release_direct_promotion(k text, token uuid)
 returns boolean language plpgsql security invoker set search_path = '' as $
 begin
  update private.direct_upload_promotions
- set claim_token=null, claimed_at=null
- where staging_key=k and claim_token=token;
+ set claim_token=null, claimed_at=null, uncertain_at=null
+ where staging_key=k and claim_token=token and uncertain_at is null;
  return found;
 end $;
 revoke all on function private.claim_direct_promotion(text,uuid) from public,anon,authenticated;
 revoke all on function private.release_direct_promotion(text,uuid) from public,anon,authenticated;
+create function private.mark_direct_promotion_uncertain(k text, token uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $
+begin
+ update private.direct_upload_promotions set uncertain_at=coalesce(uncertain_at,now())
+ where staging_key=k and claim_token=token and state='pending';
+ return found;
+end $;
+revoke all on function private.mark_direct_promotion_uncertain(text,uuid) from public,anon,authenticated;
+-- Recovery must not clear an uncertain claim solely because a HEAD returns 404.
+-- A late copy can still arrive. Only a verified completed copy may proceed to
+-- atomic commit; otherwise retain the claim for reconciliation.
 commit;
