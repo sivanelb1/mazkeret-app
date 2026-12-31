@@ -3,6 +3,7 @@
 export async function promoteUpload(adapter,id){
  const claim=await adapter.claim(id);
  if(!claim)return {state:'busy'};
+ let uncertainCopy=false;
  try{
   const record=await adapter.inspect(claim);
   if(!record||record.uncertain)return {state:'retry'};
@@ -17,7 +18,9 @@ export async function promoteUpload(adapter,id){
    if(!await adapter.authorizeCopy(claim))return {state:'reconcile'};
    if(!await adapter.reserveWrite(claim))return {state:'quota'};
    // A failed/ambiguous copy is retried by inspecting the same final key.
+   uncertainCopy=true;
    await adapter.copy(record.stagingKey,record.finalKey,staging.etag);
+   uncertainCopy=false;
    final=await adapter.head(record.finalKey);
    if(!matches(final))return {state:'retry'};
   }
@@ -25,5 +28,5 @@ export async function promoteUpload(adapter,id){
   if(!await adapter.commit(claim))return {state:'reconcile'};
   // Leave staging cleanup to lifecycle; never delete final objects here.
   return {state:'ready'};
- }finally{await adapter.release(claim);}
+ }finally{if(!uncertainCopy)await adapter.release(claim);else await adapter.markUncertain(claim);}
 }
