@@ -26,32 +26,58 @@ revoke all on private.direct_upload_promotions from public, anon, authenticated;
 -- Claims do not expire automatically: a timed-out network copy can still complete.
 -- Recovery must inspect the final object and explicitly resolve the old claim.
 create function private.claim_direct_promotion(k text, token uuid)
-returns boolean language plpgsql security invoker set search_path = '' as $
+returns boolean language plpgsql security invoker set search_path = '' as $fn$
 begin
  update private.direct_upload_promotions
  set claim_token=token, claimed_at=now()
  where staging_key=k and state='pending' and claim_token is null and token is not null;
  return found;
-end $;
+end $fn$;
 create function private.release_direct_promotion(k text, token uuid)
-returns boolean language plpgsql security invoker set search_path = '' as $
+returns boolean language plpgsql security invoker set search_path = '' as $fn$
 begin
  update private.direct_upload_promotions
  set claim_token=null, claimed_at=null, uncertain_at=null
  where staging_key=k and claim_token=token and uncertain_at is null;
  return found;
-end $;
+end $fn$;
 revoke all on function private.claim_direct_promotion(text,uuid) from public,anon,authenticated;
 revoke all on function private.release_direct_promotion(text,uuid) from public,anon,authenticated;
 create function private.mark_direct_promotion_uncertain(k text, token uuid)
-returns boolean language plpgsql security invoker set search_path = '' as $
+returns boolean language plpgsql security invoker set search_path = '' as $fn$
 begin
  update private.direct_upload_promotions set uncertain_at=coalesce(uncertain_at,now())
  where staging_key=k and claim_token=token and state='pending';
  return found;
-end $;
+end $fn$;
 revoke all on function private.mark_direct_promotion_uncertain(text,uuid) from public,anon,authenticated;
 -- Recovery must not clear an uncertain claim solely because a HEAD returns 404.
 -- A late copy can still arrive. Only a verified completed copy may proceed to
--- atomic commit; otherwise retain the claim for reconciliation.
+-- atomic -- Finalization draft: caller must have verified the R2 object by HEAD.
+-- All purge paths must honor the same ledger claim before this is deployed.
+create function private.commit_direct_promotion(k text, token uuid)
+returns boolean language plpgsql security invoker set search_path = '' as $fn$
+declare
+ v private.direct_upload_promotions%rowtype;
+begin
+ select * into v from private.direct_upload_promotions
+ where staging_key=k and claim_token=token and state='pending' for update;
+ if not found then return false; end if;
+ perform 1 from public.albums where id=v.album_id and deleted_at is null for update;
+ if not found then return false; end if;
+ perform 1 from public.photos where id=v.photo_id and album_id=v.album_id
+ and uploader_id=v.uploader_id and deleted_at is null for update;
+ if not found then return false; end if;
+ perform 1 from public.album_members where album_id=v.album_id and user_id=v.uploader_id for share;
+ if not found then return false; end if;
+ update public.r2_objects set state='ready'
+ where object_key=v.final_key and photo_id=v.photo_id and album_id=v.album_id
+ and uploader_id=v.uploader_id and bytes=v.bytes and state='reserved';
+ if not found then return false; end if;
+ update private.direct_upload_promotions set state='committed',claim_token=null,
+ claimed_at=null,uncertain_at=null where staging_key=k;
+ return true;
+end $fn$;
+revoke all on function private.commit_direct_promotion(text,uuid) from public,anon,authenticated;
+commit; otherwise retain the claim for reconciliation.
 commit;
