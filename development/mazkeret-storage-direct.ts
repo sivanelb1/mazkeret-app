@@ -77,6 +77,10 @@ Deno.serve(async req=>{
  if(body.action==="direct_prepare"){
  const bytes=body.bytes,type=body.type;
  if(!Number.isSafeInteger(bytes)||bytes<1||bytes>(kind==="thumbnail"?1000000:50000000)||typeof type!=="string"||!(/^image\/(jpeg|png|webp|gif|heic|heif|avif)$/.test(type)||(kind==="original"&&/^video\/(mp4|quicktime)$/.test(type))))return reply({error:"invalid file"},400);
+ const {data:existing,error:lookup}=await db.from("r2_objects").select("*").eq("photo_id",id).eq("kind",kind).eq("album_id",p.album_id).eq("uploader_id",user.id).maybeSingle();
+ if(lookup)return reply({error:"reservation unavailable"},503);
+ if(existing?.state==="ready")return reply({ok:true,ready:true});
+ if(existing)return reply({error:"reservation pending"},409);
  const budget=await db.rpc("r2_count_operation",{kind:"write"});if(budget.error||!budget.data)return reply({error:"monthly upload operation limit"},429);
  const Key="photos/"+p.album_id+"/"+id+"/"+crypto.randomUUID();
  const {data:used,error:reserve}=await db.rpc("r2_reserve",{k:Key,p:id,a:p.album_id,u:user.id,b:bytes,t:kind});
