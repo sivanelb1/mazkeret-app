@@ -315,7 +315,7 @@ async function directUpload(p,kind,file){
  active();
  const url=new URL(prepared.url);
  if(url.protocol!=='https:'||!url.hostname.endsWith('.r2.cloudflarestorage.com'))throw Error('Invalid storage endpoint');
- const response=await uploadRequest(url.href,{'Content-Type':file.type,'If-None-Match':'*'},file,file.size,kind,'PUT');
+ let response;try{response=await uploadRequest(url.href,{'Content-Type':file.type,'If-None-Match':'*'},file,file.size,kind,'PUT');}catch(e){active();try{return await r2('direct_finish',p,kind);}catch{throw e;}}
  active();
  if(!response.ok&&response.status!==412)throw Error('Direct upload incomplete');
  const result=await r2('direct_finish',p,kind);
@@ -327,8 +327,8 @@ async function uploadWithRetry(p,kind,file,checkFirst=false){
  if(transfer?.cancelled||user?.id!==uid)throw Error(t('הפעולה בוטלה.'));
  if(!attempt&&navigator.onLine===false){status(t("ממתין לחיבור ומנסה שוב…"));await waitForUploadConnection(0,uid);}
  if(attempt){status(t("ממתין לחיבור ומנסה שוב…"));await waitForUploadConnection(attempt*2000,uid);if(transfer?.cancelled||user?.id!==uid)throw Error('cancelled');
- try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
- if(!attempt&&checkFirst){try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
+ try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state==='reserved'&&DIRECT_UPLOAD_ENABLED){try{return await r2('direct_finish',p,kind);}catch(e){last=e;continue;}}if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
+ if(!attempt&&checkFirst){try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state==='reserved'&&DIRECT_UPLOAD_ENABLED){try{return await r2('direct_finish',p,kind);}catch(e){last=e;continue;}}if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
  try{return DIRECT_UPLOAD_ENABLED?await directUpload(p,kind,file):await r2('upload',p,kind,file);}catch(e){last=e;if([400,401,403,404,413,429].includes(e.httpStatus))throw e;}
  }
  try{if(user?.id===uid&&(await r2('upload_status',p,kind)).state==='ready')return {ok:true};}catch{}
