@@ -38,10 +38,10 @@ const BUCKET = 'mazkeret-private';
 const libraryFlights=new Map();const optionalLibraries={JSZip:'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',exifr:'https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js',qrcode:'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js',jsQR:'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js'};
 function loadLibrary(name){if(window[name])return Promise.resolve(window[name]);if(!libraryFlights.has(name)){const flight=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=optionalLibraries[name];script.onload=()=>window[name]?resolve(window[name]):reject(Error(name+' unavailable'));script.onerror=()=>{script.remove();reject(Error(name+' unavailable'));};document.head.append(script);}).catch(e=>{libraryFlights.delete(name);throw e;});libraryFlights.set(name,flight);}return libraryFlights.get(name);}
 const isR2=p=>p.storage_path?.endsWith('.r2');
-async function r2(action,p,kind='original',file=null){
+async function r2(action,p,kind='original',file=null,extra={}){
  const session=ok(await client.auth.getSession()).session;
  if(!session)throw Error(t('שלחו קוד תחילה'));
- let body={action,photo_id:p.id,kind};
+ let body={...extra,action,photo_id:p.id,kind};
  const headers={Authorization:'Bearer '+session.access_token,apikey:config.key};
  if(file){const form=new FormData();for(const [k,v] of Object.entries(body))form.append(k,v);const payload=file instanceof File?new Blob([file],{type:file.type||'application/octet-stream'}):file;form.append('file',payload,p.file_name);body=form;}else{headers['Content-Type']='application/json';body=JSON.stringify(body);}
  const response=file&&transfer?await uploadRequest(config.url+'/functions/v1/mazkeret-storage',headers,body,file.size,kind):await fetch(config.url+'/functions/v1/mazkeret-storage',{method:'POST',headers,body});
@@ -305,6 +305,22 @@ async function waitForUploadConnection(delay,uid){
   window.addEventListener('online',check);window.addEventListener('offline',check);signal?.addEventListener('abort',abort,{once:true});check();
  });
 }
+// Direct upload remains disabled until the server and recovery tests pass.
+const DIRECT_UPLOAD_ENABLED=false;
+async function directUpload(p,kind,file){
+ const uid=user?.id;
+ const active=()=>{if(!uid||user?.id!==uid||transfer?.cancelled)throw Error('Upload cancelled');};
+ active();
+ const prepared=await r2('direct_prepare',p,kind,null,{bytes:file.size,type:file.type});
+ active();
+ const url=new URL(prepared.url);
+ if(url.protocol!=='https:'||!url.hostname.endsWith('.r2.cloudflarestorage.com'))throw Error('Invalid storage endpoint');
+ const response=await uploadRequest(url.href,{'Content-Type':file.type,'If-None-Match':'*'},file,file.size,kind,'PUT');
+ active();
+ if(!response.ok&&response.status!==412)throw Error('Direct upload incomplete');
+ const result=await r2('direct_finish',p,kind);
+ return {...result,warning:prepared.used>=9000000000?9:prepared.used>=8000000000?8:null};
+}
 async function uploadWithRetry(p,kind,file,checkFirst=false){
  const uid=user.id;let last;
  for(let attempt=0;attempt<3;attempt++){
@@ -313,7 +329,7 @@ async function uploadWithRetry(p,kind,file,checkFirst=false){
  if(attempt){status(t("ממתין לחיבור ומנסה שוב…"));await waitForUploadConnection(attempt*2000,uid);if(transfer?.cancelled||user?.id!==uid)throw Error('cancelled');
  try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
  if(!attempt&&checkFirst){try{const check=await r2('upload_status',p,kind);if(check.state==='ready')return {ok:true};if(check.state!=='missing')continue;}catch(e){last=e;continue;}}
- try{return await r2('upload',p,kind,file);}catch(e){last=e;if([400,401,403,404,413,429].includes(e.httpStatus))throw e;}
+ try{return DIRECT_UPLOAD_ENABLED?await directUpload(p,kind,file):await r2('upload',p,kind,file);}catch(e){last=e;if([400,401,403,404,413,429].includes(e.httpStatus))throw e;}
  }
  try{if(user?.id===uid&&(await r2('upload_status',p,kind)).state==='ready')return {ok:true};}catch{}
  throw last||Error('Upload pending');
@@ -682,7 +698,7 @@ async function withTransfer(title,count,total,fn){if(transfer)throw Error(t('פ�
 function updateTransfer(part=0){if(!transfer)return;const n=transfer.bytes+part+[...(transfer.uploadParts?.values()||[])].reduce((a,b)=>a+b,0);$('transfer-progress').value=transfer.total?Math.min(transfer.isUpload&&transfer.done<transfer.count?95:100,n/transfer.total*100):0;$('transfer-count').textContent=transfer.done+' / '+transfer.count+' · '+(n/1e6).toFixed(2)+' / '+(transfer.total/1e6).toFixed(2)+' MB';}
 $('transfer-cancel').onclick=()=>{if(transfer){transfer.cancelled=true;transfer.controller.abort();$('transfer-cancel').disabled=true;$('transfer-detail').textContent=t('הפעולה בוטלה.');}};
 $('transfer-dialog').addEventListener('cancel',e=>e.preventDefault());
-function uploadRequest(url,headers,body,size,kind){return new Promise((resolve,reject)=>{const x=new XMLHttpRequest(),tr=transfer,parts=tr?(tr.uploadParts||=new Map()):null;const abort=()=>x.abort();const finish=()=>{tr?.controller.signal.removeEventListener('abort',abort);parts?.delete(x);if(transfer===tr)updateTransfer();};x.open('POST',url);x.timeout=300000;for(const [k,v] of Object.entries(headers))x.setRequestHeader(k,v);x.upload.onprogress=e=>{if(kind==='original'&&e.lengthComputable&&transfer===tr){parts?.set(x,size*e.loaded/e.total);updateTransfer();}};x.onload=()=>{finish();resolve({ok:x.status>=200&&x.status<300,status:x.status,json:async()=>{try{return JSON.parse(x.responseText);}catch{return {error:'invalid response'};}}});};x.onerror=x.ontimeout=x.onabort=()=>{finish();reject(Error(t('פעולה נכשלה')));};if(tr?.controller.signal.aborted){reject(Error(t('הפעולה בוטלה.')));return;}tr?.controller.signal.addEventListener('abort',abort,{once:true});x.send(body);});}
+function uploadRequest(url,headers,body,size,kind,method='POST'){return new Promise((resolve,reject)=>{const x=new XMLHttpRequest(),tr=transfer,parts=tr?(tr.uploadParts||=new Map()):null;const abort=()=>x.abort();const finish=()=>{tr?.controller.signal.removeEventListener('abort',abort);parts?.delete(x);if(transfer===tr)updateTransfer();};x.open(method,url);x.timeout=300000;for(const [k,v] of Object.entries(headers))x.setRequestHeader(k,v);x.upload.onprogress=e=>{if(kind==='original'&&e.lengthComputable&&transfer===tr){parts?.set(x,size*e.loaded/e.total);updateTransfer();}};x.onload=()=>{finish();resolve({ok:x.status>=200&&x.status<300,status:x.status,json:async()=>{try{return JSON.parse(x.responseText);}catch{return {error:'invalid response'};}}});};x.onerror=x.ontimeout=x.onabort=()=>{finish();reject(Error(t('פעולה נכשלה')));};if(tr?.controller.signal.aborted){reject(Error(t('הפעולה בוטלה.')));return;}tr?.controller.signal.addEventListener('abort',abort,{once:true});x.send(body);});}
 let picker=null,pickerMarker=null;
 let placeSearchVersion=0,placeTimer,placeAbort;
 const placeCache=new Map();
