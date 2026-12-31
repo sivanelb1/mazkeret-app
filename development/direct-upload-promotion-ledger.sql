@@ -53,7 +53,8 @@ end $fn$;
 revoke all on function private.mark_direct_promotion_uncertain(text,uuid) from public,anon,authenticated;
 -- Recovery must not clear an uncertain claim solely because a HEAD returns 404.
 -- A late copy can still arrive. Only a verified completed copy may proceed to
--- atomic -- Finalization draft: caller must have verified the R2 object by HEAD.
+-- atomic commit; otherwise retain the claim for reconciliation.
+-- Finalization draft: caller must have verified the R2 object by HEAD.
 -- All purge paths must honor the same ledger claim before this is deployed.
 create function private.commit_direct_promotion(k text, token uuid)
 returns boolean language plpgsql security invoker set search_path = '' as $fn$
@@ -79,5 +80,4 @@ begin
  return true;
 end $fn$;
 revoke all on function private.commit_direct_promotion(text,uuid) from public,anon,authenticated;
-commit; otherwise retain the claim for reconciliation.
 commit;
