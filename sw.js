@@ -1,4 +1,4 @@
-const OFFLINE_CACHE='mazkeret-offline-shell-v13';
+const OFFLINE_CACHE='mazkeret-offline-shell-v14';
 const offlineURL=()=>new URL('offline.html',self.registration.scope).href;
 async function offlinePage(){const c=await caches.open(OFFLINE_CACHE),r=await c.match(offlineURL());if(!r)return Response.error();return new Response(await r.blob(),{status:200,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}});}
 self.addEventListener('install',e=>e.waitUntil((async()=>{const c=await caches.open(OFFLINE_CACHE);const r=await fetch(offlineURL(),{cache:'reload'});if(!r.ok)throw Error('Offline shell unavailable');const html=await r.text();if(!html.includes('mazkeret-offline-v1'))throw Error('Unexpected offline shell');await c.put(offlineURL(),new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8'}}));await self.skipWaiting();})()));
