@@ -80,20 +80,27 @@ Deno.serve(async req=>{
  const {data:existing,error:lookup}=await db.from("r2_objects").select("*").eq("photo_id",id).eq("kind",kind).eq("album_id",p.album_id).eq("uploader_id",user.id).maybeSingle();
  if(lookup)return reply({error:"reservation unavailable"},503);
  if(existing?.state==="ready")return reply({ok:true,ready:true});
- if(existing)return reply({error:"reservation pending"},409);
+ // A direct reservation has a distinct key namespace and a fixed signing deadline.
+ // Never renew a proxy reservation or extend a direct reservation's lifetime.
+ if(existing&&(existing.state!=="reserved"||!existing.object_key.startsWith("photos/"+p.album_id+"/"+id+"/direct-")||Number(existing.bytes)!==bytes))return reply({error:"reservation pending"},409);
+ if(kind==="original"&&type!==p.mime_type)return reply({error:"type mismatch"},400);
  const budget=await db.rpc("r2_count_operation",{kind:"write"});if(budget.error||!budget.data)return reply({error:"monthly upload operation limit"},429);
- const Key="photos/"+p.album_id+"/"+id+"/"+crypto.randomUUID();
- const {data:used,error:reserve}=await db.rpc("r2_reserve",{k:Key,p:id,a:p.album_id,u:user.id,b:bytes,t:kind});
- if(reserve)return reply({error:"reservation failed"},409);
- const url=await getSignedUrl(s3,new PutObjectCommand({Bucket,Key,ContentType:type,ContentLength:bytes,IfNoneMatch:"*"}),{expiresIn:120,signableHeaders:new Set(["content-type","content-length","if-none-match"])});
+ const Key=existing?.object_key||"photos/"+p.album_id+"/"+id+"/direct-"+crypto.randomUUID();
+ let used=null;
+ if(!existing){const reservation=await db.rpc("r2_reserve",{k:Key,p:id,a:p.album_id,u:user.id,b:bytes,t:kind});if(reservation.error)return reply({error:"reservation failed"},409);used=reservation.data;}
+ const {data:reserved,error:re}=await db.from("r2_objects").select("created_at,state").eq("object_key",Key).maybeSingle();
+ if(re||reserved?.state!=="reserved")return reply({error:"reservation unavailable"},409);
+ const expiresIn=Math.min(120,Math.floor((Date.parse(reserved.created_at)+120000-Date.now())/1000)-2);
+ if(!Number.isFinite(expiresIn)||expiresIn<5)return reply({error:"reservation expired"},409);
+ const url=await getSignedUrl(s3,new PutObjectCommand({Bucket,Key,ContentType:type,ContentLength:bytes,IfNoneMatch:"*"}),{expiresIn,signableHeaders:new Set(["content-type","content-length","if-none-match"])});
  const headers=new URL(url).searchParams.get("X-Amz-SignedHeaders")?.split(";")||[];
  if(!["content-type","content-length","if-none-match"].every(h=>headers.includes(h)))return reply({error:"unsafe signature"},503);
- return reply({url,used,expiresIn:120});
+ return reply({url,used,expiresIn});
  }
  const {data:obj,error:oe}=await db.from("r2_objects").select("*").eq("photo_id",id).eq("kind",kind).eq("album_id",p.album_id).eq("uploader_id",user.id).maybeSingle();
  if(oe||!obj)return reply({error:"not found"},404);
  if(obj.state==="ready")return reply({ok:true});
- if(obj.state!=="reserved")return reply({error:"invalid state"},409);
+ if(obj.state!=="reserved"||!obj.object_key.startsWith("photos/"+p.album_id+"/"+id+"/direct-"))return reply({error:"invalid state"},409);
  const head=await s3.send(new HeadObjectCommand({Bucket,Key:obj.object_key}));
  if(head.ContentLength!==Number(obj.bytes))return reply({error:"size mismatch"},409);
  const {data:updated,error:ue}=await db.from("r2_objects").update({state:"ready"}).eq("object_key",obj.object_key).eq("state","reserved").select("object_key").maybeSingle();
